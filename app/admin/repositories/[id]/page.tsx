@@ -18,6 +18,10 @@ import {
   getRepositoryBranches,
   type GitHubBranchOption,
 } from "@/lib/github";
+import {
+  getRepositoryChangeSummary,
+  type RepositoryChangeSummary,
+} from "@/lib/github-changes";
 import { AdminShell } from "../../_components/admin-shell";
 import { DeleteRepositoryButton } from "../_components/delete-repository-button";
 import { updateTrackedBranchAction } from "../actions";
@@ -101,18 +105,32 @@ export default async function RepositoryPage({
   const releaseCount = releaseCountResult?.count ?? 0;
   const installationId = Number(repository.installationId);
   let branches: GitHubBranchOption[] = [];
+  let backlogSummary: RepositoryChangeSummary | null = null;
   let githubAvailable = false;
 
   if (Number.isSafeInteger(installationId) && installationId > 0) {
-    try {
-      branches = await getRepositoryBranches({
+    const [branchesResult, backlogResult] = await Promise.allSettled([
+      getRepositoryBranches({
         installationId,
         owner: repository.owner,
         name: repository.name,
-      });
+      }),
+      getRepositoryChangeSummary({
+        installationId,
+        owner: repository.owner,
+        repo: repository.name,
+        branch: repository.defaultBranch,
+        baseSha: repository.changelogCursorSha,
+      }),
+    ]);
+
+    if (branchesResult.status === "fulfilled") {
+      branches = branchesResult.value;
       githubAvailable = true;
-    } catch {
-      // Keep the stored repository details usable when GitHub is unavailable.
+    }
+
+    if (backlogResult.status === "fulfilled") {
+      backlogSummary = backlogResult.value;
     }
   }
 
@@ -253,6 +271,54 @@ export default async function RepositoryPage({
           </div>
         </section>
       </div>
+
+      <section className="mt-6 rounded-xl border border-border p-6">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold">Release backlog</h2>
+              {backlogSummary?.status === "identical" ? (
+                <Badge variant="secondary">Up to date</Badge>
+              ) : null}
+              {backlogSummary &&
+              backlogSummary.status !== "ahead" &&
+              backlogSummary.status !== "identical" ? (
+                <Badge variant="destructive">History diverged</Badge>
+              ) : null}
+            </div>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              Changes on {repository.defaultBranch} since the last published
+              release cursor.
+            </p>
+            {backlogSummary ? (
+              <div className="mt-4 flex flex-wrap gap-3">
+                <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
+                  <GitCommitHorizontal className="size-4" aria-hidden="true" />
+                  {backlogSummary.commitCount} commit
+                  {backlogSummary.commitCount === 1 ? "" : "s"}
+                </span>
+                <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
+                  {backlogSummary.pullRequestCount} pull request
+                  {backlogSummary.pullRequestCount === 1 ? "" : "s"}
+                </span>
+              </div>
+            ) : (
+              <p className="mt-4 text-sm text-muted-foreground">
+                Backlog counts are temporarily unavailable from GitHub.
+              </p>
+            )}
+          </div>
+          <Link
+            href={`/admin/new?repository=${repository.id}`}
+            className={buttonVariants({
+              variant:
+                backlogSummary?.status === "ahead" ? "default" : "outline",
+            })}
+          >
+            Create release
+          </Link>
+        </div>
+      </section>
 
       <section className="mt-6 rounded-xl border border-border">
         <div className="flex items-center justify-between border-b border-border px-6 py-4">

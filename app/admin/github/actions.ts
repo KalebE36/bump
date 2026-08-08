@@ -76,7 +76,6 @@ export async function connectRepositoryAction(
         .set({
           owner: repository.owner,
           name: repository.name,
-          defaultBranch: repository.defaultBranch,
           providerRepositoryId,
           installationId: installationIdValue,
           updatedAt: new Date(),

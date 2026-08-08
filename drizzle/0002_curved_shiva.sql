@@ -1,0 +1,1 @@
+CREATE INDEX "releases_status_published_at_id_idx" ON "releases" USING btree ("status","published_at","id");

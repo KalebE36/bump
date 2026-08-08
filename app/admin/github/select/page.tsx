@@ -1,9 +1,9 @@
 import { eq } from "drizzle-orm";
-import { ExternalLink, GitFork, LockKeyhole } from "lucide-react";
-import Link from "next/link";
+import { ExternalLink, GitFork, LockKeyhole, Plus } from "lucide-react";
 import { getDb } from "@/db";
 import { repositories as repositoryTable } from "@/db/schema";
 import { AdminShell } from "@/app/admin/_components/admin-shell";
+import { DocumentNavigationLink } from "@/components/document-navigation-link";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { requireAdminSession } from "@/lib/auth";
@@ -65,12 +65,12 @@ export default async function RepositorySelectionPage({
         title="Installation unavailable"
         description="Bump can no longer access this GitHub App installation."
       >
-        <Link
-          href="/admin/github/install"
+        <DocumentNavigationLink
+          href="/admin/github/install?new=1"
           className={buttonVariants({ variant: "default" })}
         >
           Try again
-        </Link>
+        </DocumentNavigationLink>
       </AdminShell>
     );
   }
@@ -95,15 +95,24 @@ export default async function RepositorySelectionPage({
       title="Choose a repository"
       description={`Select a repository from the ${installation.accountName} installation.`}
       actions={
-        <a
-          href={installation.manageUrl}
-          target="_blank"
-          rel="noreferrer"
-          className={buttonVariants({ variant: "outline" })}
-        >
-          Manage access
-          <ExternalLink data-icon="inline-end" />
-        </a>
+        <>
+          <DocumentNavigationLink
+            href="/admin/github/install?new=1"
+            className={buttonVariants({ variant: "outline" })}
+          >
+            <Plus data-icon="inline-start" />
+            Use another account
+          </DocumentNavigationLink>
+          <a
+            href={installation.manageUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonVariants({ variant: "outline" })}
+          >
+            Manage access
+            <ExternalLink data-icon="inline-end" />
+          </a>
+        </>
       }
     >
       {error && selectionErrors[error] ? (

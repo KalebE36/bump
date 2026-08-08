@@ -12,7 +12,7 @@ export type ChangelogCategory = (typeof changelogCategories)[number];
 export type ChangelogItem = {
   id: string;
   category: ChangelogCategory;
-  title: string;
+  title: string | null;
   description: string;
   isBreaking: boolean;
 };
@@ -26,5 +26,11 @@ export type ChangelogRelease = {
   title: string;
   description: string;
   publishedAt: string;
+  href?: string;
   items: ChangelogItem[];
+};
+
+export type ChangelogReleasePage = {
+  releases: ChangelogRelease[];
+  nextCursor: string | null;
 };

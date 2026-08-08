@@ -1,4 +1,7 @@
 import { publicConfig } from "@/lib/public-config";
+import { getPublishedReleasesPage } from "@/lib/releases";
+
+export const dynamic = "force-dynamic";
 
 function escapeXml(value: string) {
   return value.replace(/[<>&'\"]/g, (character) => {
@@ -14,17 +17,33 @@ function escapeXml(value: string) {
   });
 }
 
-const rss = `<?xml version="1.0" encoding="UTF-8" ?>
+export async function GET() {
+  const { releases } = await getPublishedReleasesPage();
+  const items = releases
+    .map((release) => {
+      const link = new URL(release.href ?? "/", publicConfig.appUrl).toString();
+
+      return `
+    <item>
+      <guid isPermaLink="true">${escapeXml(link)}</guid>
+      <title>${escapeXml(`${release.version}: ${release.title}`)}</title>
+      <description>${escapeXml(release.description)}</description>
+      <link>${escapeXml(link)}</link>
+      <pubDate>${new Date(release.publishedAt).toUTCString()}</pubDate>
+    </item>`;
+    })
+    .join("");
+  const rss = `<?xml version="1.0" encoding="UTF-8" ?>
 <rss version="2.0">
   <channel>
     <title>${escapeXml(publicConfig.changelogTitle)}</title>
     <description>${escapeXml(publicConfig.changelogDescription)}</description>
     <link>${escapeXml(publicConfig.appUrl)}</link>
     <language>en-us</language>
+    ${items}
   </channel>
 </rss>`;
 
-export function GET() {
   return new Response(rss, {
     headers: {
       "Content-Type": "application/rss+xml; charset=utf-8",

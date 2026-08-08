@@ -11,6 +11,7 @@ import { getDb } from "@/db";
 import { repositories } from "@/db/schema";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
+import { DocumentNavigationLink } from "@/components/document-navigation-link";
 import { requireAdminSession } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { AdminShell } from "./_components/admin-shell";
@@ -70,13 +71,13 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
       description="Manage connected repositories and create release notes from shipped work."
       actions={
         connectedRepositories.length > 0 ? (
-          <Link
+          <DocumentNavigationLink
             href="/admin/github/install"
             className={buttonVariants({ variant: "default" })}
           >
             <GitFork data-icon="inline-start" />
             Add repository
-          </Link>
+          </DocumentNavigationLink>
         ) : undefined
       }
     >
@@ -124,7 +125,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
             Install the Bump GitHub App and choose the repository you want to
             turn into a changelog.
           </p>
-          <Link
+          <DocumentNavigationLink
             href="/admin/github/install"
             className={cn(
               buttonVariants({ variant: "default" }),
@@ -133,7 +134,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           >
             <GitFork data-icon="inline-start" />
             Connect GitHub repository
-          </Link>
+          </DocumentNavigationLink>
         </section>
       ) : (
         <section aria-labelledby="connected-repositories-heading">

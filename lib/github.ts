@@ -56,6 +56,12 @@ export type GitHubRepositoryOption = {
   htmlUrl: string;
 };
 
+export type GitHubInstallationOption = {
+  id: number;
+  accountName: string;
+  manageUrl: string;
+};
+
 export type GitHubBranchOption = {
   name: string;
   sha: string;
@@ -82,12 +88,25 @@ function installationAccountName(account: unknown) {
   return "GitHub account";
 }
 
+export async function getGitHubInstallation(
+  installationId: number,
+): Promise<GitHubInstallationOption> {
+  const { data: installation } =
+    await getGitHubApp().octokit.rest.apps.getInstallation({
+      installation_id: installationId,
+    });
+
+  return {
+    id: installation.id,
+    accountName: installationAccountName(installation.account),
+    manageUrl: installation.html_url,
+  };
+}
+
 export async function getInstallationRepositories(installationId: number) {
   const app = getGitHubApp();
-  const [{ data: installation }, octokit] = await Promise.all([
-    app.octokit.rest.apps.getInstallation({
-      installation_id: installationId,
-    }),
+  const [installation, octokit] = await Promise.all([
+    getGitHubInstallation(installationId),
     app.getInstallationOctokit(installationId),
   ]);
   const accessibleRepositories = await octokit.paginate(
@@ -96,11 +115,7 @@ export async function getInstallationRepositories(installationId: number) {
   );
 
   return {
-    installation: {
-      id: installation.id,
-      accountName: installationAccountName(installation.account),
-      manageUrl: installation.html_url,
-    },
+    installation,
     repositories: accessibleRepositories.map(
       (repository): GitHubRepositoryOption => ({
         id: repository.id,

@@ -1,10 +1,14 @@
 import { publicConfig } from "@/lib/public-config";
-import { mockReleases } from "@/lib/mock-release";
-import { ChangelogRelease } from "./_components/changelog-release";
+import { getPublishedReleasesPage } from "@/lib/releases";
+import { InfiniteReleaseList } from "./_components/infinite-release-list";
 import { PublicFooter } from "./_components/public-footer";
 import { PublicHeader } from "./_components/public-header";
 
-export default function ChangelogPage() {
+export const dynamic = "force-dynamic";
+
+export default async function ChangelogPage() {
+  const initialPage = await getPublishedReleasesPage();
+
   return (
     <div className="flex min-h-screen flex-col">
       <PublicHeader />
@@ -19,13 +23,7 @@ export default function ChangelogPage() {
         </header>
 
         <section aria-label="Published releases" className="pt-10 sm:pt-12">
-          {mockReleases.map((release, index) => (
-            <ChangelogRelease
-              key={release.id}
-              release={release}
-              isLatest={index === 0}
-            />
-          ))}
+          <InfiniteReleaseList initialPage={initialPage} />
         </section>
       </main>
       <PublicFooter />

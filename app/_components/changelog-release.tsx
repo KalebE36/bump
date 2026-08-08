@@ -110,7 +110,7 @@ export function ChangelogRelease({
             </Title>
             {showReadMore ? (
               <Link
-                href={`/${encodeURIComponent(release.version)}`}
+                href={release.href ?? `/${encodeURIComponent(release.version)}`}
                 aria-label={`Read more about ${release.version}: ${release.title}`}
                 className="group inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
@@ -156,14 +156,18 @@ export function ChangelogRelease({
                   {items.map((item) => (
                     <li key={item.id}>
                       <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="text-sm font-semibold leading-6">
-                          {item.title}
-                        </h4>
+                        {item.title ? (
+                          <h4 className="text-sm font-semibold leading-6">
+                            {item.title}
+                          </h4>
+                        ) : null}
                         {item.isBreaking ? (
                           <Badge variant="destructive">Breaking</Badge>
                         ) : null}
                       </div>
-                      <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                      <p
+                        className={`${item.title ? "mt-1 " : ""}text-sm leading-6 text-muted-foreground`}
+                      >
                         {item.description}
                       </p>
                     </li>

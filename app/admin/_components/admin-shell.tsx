@@ -1,9 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { publicConfig } from "@/lib/public-config";
 import { logoutAction } from "../actions";
-import { BrandMark } from "../../_components/brand-mark";
 import { ThemeToggle } from "../../_components/theme-toggle";
 
 type AdminShellProps = {
@@ -31,11 +29,7 @@ export function AdminShell({
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center px-4 sm:px-6">
-          <Link href="/admin" className="flex items-center gap-2 text-sm font-semibold">
-            <BrandMark />
-            <span className="hidden sm:inline">{publicConfig.appName} Admin</span>
-          </Link>
-          <nav className="ml-10 hidden items-center gap-1 lg:flex" aria-label="Admin navigation">
+          <nav className="hidden items-center gap-1 lg:flex" aria-label="Admin navigation">
             {adminLinks.map((link) => (
               <Link
                 key={link.href}

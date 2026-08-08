@@ -35,6 +35,7 @@ export const releaseItemCategories = [
 export type ReleaseItemCategory = (typeof releaseItemCategories)[number];
 
 export type ReleaseSourceContext = Record<string, unknown>;
+export type ReleaseGenerationContext = Record<string, unknown>;
 
 const createdAt = () =>
   timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
@@ -84,11 +85,16 @@ export const releases = pgTable(
     status: text("status").$type<ReleaseStatus>().notNull(),
     baseSha: text("base_sha").notNull(),
     headSha: text("head_sha").notNull(),
+    title: text("title"),
     summary: text("summary"),
     releaseDate: date("release_date"),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     generationModel: text("generation_model"),
     promptVersion: text("prompt_version"),
+    generationContext: jsonb("generation_context")
+      .$type<ReleaseGenerationContext>()
+      .default(sql`'{}'::jsonb`)
+      .notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -105,6 +111,11 @@ export const releases = pgTable(
     index("releases_repository_created_at_idx").on(
       table.repositoryId,
       table.createdAt,
+    ),
+    index("releases_status_published_at_id_idx").on(
+      table.status,
+      table.publishedAt,
+      table.id,
     ),
     uniqueIndex("releases_repository_version_unique").on(
       table.repositoryId,

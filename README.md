@@ -42,6 +42,18 @@ pnpm dev
 
 The local app uses `DATABASE_URL` from `.env.local`.
 
+## Branding configuration
+
+Copy `.env.example` to `.env` (Docker Compose) or `.env.local` (local
+development), then customize the `NEXT_PUBLIC_*` values to brand the site.
+These values control the app and company names, logo, changelog copy, metadata,
+RSS feed, and public navigation links.
+
+Next.js includes `NEXT_PUBLIC_*` values in the browser bundle at build time.
+They are intentionally public and must be present when `pnpm build` or
+`docker compose build` runs. Passwords, the session secret, database URL, and
+GitHub private key do not use this prefix and remain server-only.
+
 ## Drizzle
 
 After changing the exported PostgreSQL table definitions in `db/schema.ts`,

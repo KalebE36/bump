@@ -1,0 +1,87 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { buttonVariants } from "@/components/ui/button";
+import { ThemeToggle } from "../../_components/theme-toggle";
+
+type AdminShellProps = {
+  title: string;
+  description: string;
+  eyebrow?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+};
+
+const adminLinks = [
+  { href: "/admin", label: "Dashboard" },
+  { href: "/admin/new", label: "New release" },
+  { href: "/admin/settings", label: "Settings" },
+];
+
+export function AdminShell({
+  title,
+  description,
+  eyebrow,
+  actions,
+  children,
+}: AdminShellProps) {
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-6xl items-center px-4 sm:px-6">
+          <Link href="/admin" className="flex items-center gap-2 text-sm font-semibold">
+            <span className="grid size-7 place-items-center rounded-md bg-foreground text-xs text-background">
+              B
+            </span>
+            <span className="hidden sm:inline">Bump Admin</span>
+          </Link>
+          <nav className="ml-10 hidden items-center gap-1 lg:flex" aria-label="Admin navigation">
+            {adminLinks.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className={buttonVariants({ variant: "ghost", size: "sm" })}
+              >
+                {link.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-1">
+            <Link href="/" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+              View site
+            </Link>
+            <ThemeToggle />
+          </div>
+        </div>
+        <nav className="overflow-x-auto border-t border-border lg:hidden" aria-label="Mobile admin navigation">
+          <div className="mx-auto flex h-11 w-max items-center gap-1 px-4">
+            {adminLinks.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className={buttonVariants({ variant: "ghost", size: "sm" })}
+              >
+                {link.label}
+              </Link>
+            ))}
+          </div>
+        </nav>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
+        <header className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            {eyebrow ? (
+              <p className="mb-2 text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+                {eyebrow}
+              </p>
+            ) : null}
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
+            <p className="mt-3 max-w-3xl leading-7 text-muted-foreground">{description}</p>
+          </div>
+          {actions ? <div className="flex shrink-0 gap-2">{actions}</div> : null}
+        </header>
+        <div className="mt-10">{children}</div>
+      </main>
+    </div>
+  );
+}

@@ -1,4 +1,6 @@
 import { publicConfig } from "@/lib/public-config";
+import { mockRelease } from "@/lib/mock-release";
+import { ChangelogRelease } from "./_components/changelog-release";
 import { PublicFooter } from "./_components/public-footer";
 import { PublicHeader } from "./_components/public-header";
 
@@ -16,10 +18,8 @@ export default function ChangelogPage() {
           </p>
         </header>
 
-        <section className="py-10">
-          <p className="text-sm text-muted-foreground">
-            Published releases will appear here.
-          </p>
+        <section aria-label="Published releases">
+          <ChangelogRelease release={mockRelease} />
         </section>
       </main>
       <PublicFooter />

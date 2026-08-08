@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
+import { publicConfig } from "@/lib/public-config";
+import { BrandMark } from "../../_components/brand-mark";
 import { ThemeToggle } from "../../_components/theme-toggle";
 
 type AdminShellProps = {
@@ -29,10 +31,8 @@ export function AdminShell({
       <header className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center px-4 sm:px-6">
           <Link href="/admin" className="flex items-center gap-2 text-sm font-semibold">
-            <span className="grid size-7 place-items-center rounded-md bg-foreground text-xs text-background">
-              B
-            </span>
-            <span className="hidden sm:inline">Bump Admin</span>
+            <BrandMark />
+            <span className="hidden sm:inline">{publicConfig.appName} Admin</span>
           </Link>
           <nav className="ml-10 hidden items-center gap-1 lg:flex" aria-label="Admin navigation">
             {adminLinks.map((link) => (

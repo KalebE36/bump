@@ -1,36 +1,71 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Bump
 
-## Getting Started
+Self-hosted changelog generator built with Next.js, PostgreSQL, and Drizzle ORM.
 
-First, run the development server:
+## Run with Docker Compose
+
+The Compose stack runs both the production Next.js application and PostgreSQL:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+docker compose up --build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3001](http://localhost:3001). The database-aware health
+endpoint is available at [http://localhost:3001/api/health](http://localhost:3001/api/health).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+PostgreSQL data is stored in the `postgres_data` Docker volume. Stop the stack
+without deleting data:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+docker compose down
+```
 
-## Learn More
+To also delete the local database volume:
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+docker compose down --volumes
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The credentials in `compose.yaml` are development defaults. Set
+`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`, and
+`APP_PORT` in a local `.env` file before using the stack outside local development.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Local development
 
-## Deploy on Vercel
+Start only PostgreSQL in Docker:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+docker compose up db -d
+cp .env.example .env.local
+pnpm dev
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The local app uses `DATABASE_URL` from `.env.local`.
+
+## Drizzle
+
+After changing the exported PostgreSQL table definitions in `db/schema.ts`,
+generate and apply a migration:
+
+```bash
+pnpm db:generate
+pnpm db:migrate
+```
+
+Other available commands:
+
+```bash
+pnpm db:push
+pnpm db:studio
+```
+
+To run Drizzle entirely through Docker, use the optional tools service. Its
+bind mount keeps generated migration files in the repository:
+
+```bash
+docker compose --profile tools run --rm tools pnpm db:generate
+docker compose --profile tools run --rm tools pnpm db:migrate
+```
+
+The initial schema contains repositories, releases, normalized release sources,
+individually editable release items, and their source links.

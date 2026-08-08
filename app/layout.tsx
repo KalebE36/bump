@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "@/components/theme-provider";
+import { publicConfig } from "@/lib/public-config";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -14,11 +15,23 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(publicConfig.appUrl),
+  applicationName: publicConfig.appName,
   title: {
-    default: "Product changelog",
-    template: "%s | Product changelog",
+    default: `${publicConfig.changelogTitle} | ${publicConfig.appName}`,
+    template: `%s | ${publicConfig.appName}`,
   },
-  description: "Curated release notes for developers and their users.",
+  description: publicConfig.changelogDescription,
+  openGraph: {
+    type: "website",
+    url: publicConfig.appUrl,
+    siteName: publicConfig.appName,
+    title: publicConfig.changelogTitle,
+    description: publicConfig.changelogDescription,
+    images: publicConfig.companyLogoUrl
+      ? [{ url: publicConfig.companyLogoUrl }]
+      : undefined,
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

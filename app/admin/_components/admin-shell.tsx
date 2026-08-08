@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { publicConfig } from "@/lib/public-config";
+import { logoutAction } from "../actions";
 import { BrandMark } from "../../_components/brand-mark";
 import { ThemeToggle } from "../../_components/theme-toggle";
 
@@ -49,6 +50,11 @@ export function AdminShell({
             <Link href="/" className={buttonVariants({ variant: "ghost", size: "sm" })}>
               View site
             </Link>
+            <form action={logoutAction}>
+              <Button type="submit" variant="ghost" size="sm">
+                Log out
+              </Button>
+            </form>
             <ThemeToggle />
           </div>
         </div>

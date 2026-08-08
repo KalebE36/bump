@@ -1,7 +1,10 @@
-import { AdminShell } from "../_components/admin-shell";
+import { requireAdminSession } from "@/lib/auth";
 import { publicConfig } from "@/lib/public-config";
+import { AdminShell } from "../_components/admin-shell";
 
-export default function SettingsPage() {
+export default async function SettingsPage() {
+  await requireAdminSession();
+
   return (
     <AdminShell
       title="Settings"

@@ -1,6 +1,9 @@
+import { requireAdminSession } from "@/lib/auth";
 import { AdminShell } from "../_components/admin-shell";
 
-export default function NewReleasePage() {
+export default async function NewReleasePage() {
+  await requireAdminSession();
+
   return (
     <AdminShell
       title="New changelog"

@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import { AdminShell } from "../../_components/admin-shell";
 
 export default async function AdminReleasePage({
@@ -5,6 +6,7 @@ export default async function AdminReleasePage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  await requireAdminSession();
   const { id } = await params;
 
   return (

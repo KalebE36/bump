@@ -1,6 +1,9 @@
+import { requireAdminSession } from "@/lib/auth";
 import { AdminShell } from "./_components/admin-shell";
 
-export default function AdminPage() {
+export default async function AdminPage() {
+  await requireAdminSession();
+
   return (
     <AdminShell
       title="Admin"

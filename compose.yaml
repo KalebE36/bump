@@ -39,7 +39,9 @@ services:
         NEXT_PUBLIC_GITHUB_URL: ${NEXT_PUBLIC_GITHUB_URL:-}
     restart: unless-stopped
     environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       DATABASE_URL: postgresql://${POSTGRES_USER:-bump}:${POSTGRES_PASSWORD:-bump}@db:5432/${POSTGRES_DB:-bump}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
     ports:
       - "${APP_PORT:-3001}:3000"
     depends_on:

@@ -1,5 +1,5 @@
 import { publicConfig } from "@/lib/public-config";
-import { mockRelease } from "@/lib/mock-release";
+import { mockReleases } from "@/lib/mock-release";
 import { ChangelogRelease } from "./_components/changelog-release";
 import { PublicFooter } from "./_components/public-footer";
 import { PublicHeader } from "./_components/public-header";
@@ -18,8 +18,14 @@ export default function ChangelogPage() {
           </p>
         </header>
 
-        <section aria-label="Published releases">
-          <ChangelogRelease release={mockRelease} />
+        <section aria-label="Published releases" className="pt-10 sm:pt-12">
+          {mockReleases.map((release, index) => (
+            <ChangelogRelease
+              key={release.id}
+              release={release}
+              isLatest={index === 0}
+            />
+          ))}
         </section>
       </main>
       <PublicFooter />

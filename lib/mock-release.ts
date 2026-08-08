@@ -1,6 +1,6 @@
 import type { ChangelogRelease } from "@/lib/changelog";
 
-export const mockRelease = {
+const latestMockRelease = {
   id: "release_01k23f9f6r2w8a4m7y1t5p3q9n",
   version: "v1.6.0",
   title: "A clearer path from pull request to release",
@@ -74,3 +74,101 @@ export const mockRelease = {
     },
   ],
 } satisfies ChangelogRelease;
+
+export const mockReleases = [
+  latestMockRelease,
+  {
+    id: "release_01jzp6w4c8n2h7k5m3q9t1v6bx",
+    version: "v1.5.0",
+    title: "Release notes that stay in sync",
+    description:
+      "Bump now keeps draft notes connected to the work behind them, making it easier to publish an accurate update without chasing changes across tools.",
+    publishedAt: "2026-07-18T16:00:00.000Z",
+    items: [
+      {
+        id: "item_09",
+        category: "added",
+        title: "Live draft updates",
+        description:
+          "Open release drafts now pick up newly merged pull requests automatically, with a clear activity marker for every incoming change.",
+        isBreaking: false,
+      },
+      {
+        id: "item_10",
+        category: "added",
+        title: "Source links for every note",
+        description:
+          "Editors can jump from a generated changelog item to its pull request, issue, or commit without leaving the draft.",
+        isBreaking: false,
+      },
+      {
+        id: "item_11",
+        category: "changed",
+        title: "Smarter change matching",
+        description:
+          "Bump now combines related commits and follow-up fixes before generating copy, producing cleaner notes with less repetition.",
+        isBreaking: false,
+      },
+      {
+        id: "item_12",
+        category: "fixed",
+        title: "Missing labels after repository sync",
+        description:
+          "Pull request labels remain available to release rules after reconnecting or resyncing a repository.",
+        isBreaking: false,
+      },
+      {
+        id: "item_13",
+        category: "security",
+        title: "Repository permission checks",
+        description:
+          "Every manual sync now verifies current installation access before reading repository metadata.",
+        isBreaking: false,
+      },
+    ],
+  },
+  {
+    id: "release_01jy2m8q4v7c1k6h9n3w5t0pax",
+    version: "v1.4.0",
+    title: "A better home for every release",
+    description:
+      "This update brings a refreshed public changelog, more flexible branding, and a dependable feed for readers who prefer to follow along elsewhere.",
+    publishedAt: "2026-06-27T16:00:00.000Z",
+    items: [
+      {
+        id: "item_14",
+        category: "added",
+        title: "Custom changelog branding",
+        description:
+          "Teams can now set their company name, public links, logo, and changelog introduction from one configuration.",
+        isBreaking: false,
+      },
+      {
+        id: "item_15",
+        category: "added",
+        title: "RSS release feed",
+        description:
+          "Readers can subscribe to published releases and receive new changelog entries in their feed reader.",
+        isBreaking: false,
+      },
+      {
+        id: "item_16",
+        category: "changed",
+        title: "More readable release pages",
+        description:
+          "Release content now uses a wider layout, clearer category groupings, and more consistent typography across screen sizes.",
+        isBreaking: false,
+      },
+      {
+        id: "item_17",
+        category: "fixed",
+        title: "Long version names on mobile",
+        description:
+          "Version labels and release titles now wrap cleanly without pushing page actions outside the viewport.",
+        isBreaking: false,
+      },
+    ],
+  },
+] satisfies ChangelogRelease[];
+
+export const mockRelease = latestMockRelease;

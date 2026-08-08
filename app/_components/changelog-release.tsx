@@ -67,12 +67,14 @@ const publishedDateFormatter = new Intl.DateTimeFormat("en-US", {
 
 type ChangelogReleaseProps = {
   release: ChangelogReleaseData;
+  isLatest?: boolean;
   showReadMore?: boolean;
   titleAs?: "h1" | "h2";
 };
 
 export function ChangelogRelease({
   release,
+  isLatest = false,
   showReadMore = true,
   titleAs: Title = "h2",
 }: ChangelogReleaseProps) {
@@ -84,17 +86,20 @@ export function ChangelogRelease({
     .filter((section) => section.items.length > 0);
 
   return (
-    <article className="grid gap-8 py-10 sm:py-12 lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-12">
-      <div className="lg:pt-1">
+    <article className="grid gap-8 pb-20 sm:pb-24 lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-12">
+      <div className="sticky top-14 z-[5] -mx-4 flex self-start items-center gap-3 border-b border-border/70 bg-background/95 px-4 py-3 backdrop-blur-sm supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6 lg:top-20 lg:mx-0 lg:block lg:border-0 lg:bg-transparent lg:px-0 lg:py-1 lg:backdrop-blur-none">
         <time
           dateTime={release.publishedAt}
           className="block text-sm text-muted-foreground"
         >
           {publishedDateFormatter.format(new Date(release.publishedAt))}
         </time>
-        <p className="mt-2 font-mono text-sm font-medium text-foreground">
-          {release.version}
-        </p>
+        <div className="flex items-center gap-2 lg:mt-2">
+          <p className="font-mono text-sm font-medium text-foreground">
+            {release.version}
+          </p>
+          {isLatest ? <Badge variant="secondary">Latest</Badge> : null}
+        </div>
       </div>
 
       <div>

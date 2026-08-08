@@ -41,6 +41,9 @@ services:
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       DATABASE_URL: postgresql://${POSTGRES_USER:-bump}:${POSTGRES_PASSWORD:-bump}@db:5432/${POSTGRES_DB:-bump}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:?GITHUB_PRIVATE_KEY is required}
+      NEXT_PUBLIC_GITHUB_APP_ID: ${NEXT_PUBLIC_GITHUB_APP_ID:-}
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
     ports:
       - "${APP_PORT:-3001}:3000"

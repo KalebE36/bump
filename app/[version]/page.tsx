@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { mockRelease } from "@/lib/mock-release";
+import { mockReleases } from "@/lib/mock-release";
 import { publicConfig } from "@/lib/public-config";
 import { ChangelogRelease } from "../_components/changelog-release";
 import { PublicFooter } from "../_components/public-footer";
@@ -14,7 +14,7 @@ export async function generateMetadata({
   params,
 }: ReleasePageProps): Promise<Metadata> {
   const { version } = await params;
-  const release = version === mockRelease.version ? mockRelease : undefined;
+  const release = mockReleases.find((candidate) => candidate.version === version);
 
   return {
     title: release ? `${release.version}: ${release.title}` : version,
@@ -28,7 +28,7 @@ export default async function ReleasePage({
   params,
 }: ReleasePageProps) {
   const { version } = await params;
-  const release = version === mockRelease.version ? mockRelease : undefined;
+  const release = mockReleases.find((candidate) => candidate.version === version);
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -42,9 +42,13 @@ export default async function ReleasePage({
         </Link>
 
         {release ? (
-          <section aria-label={`${release.version} release notes`}>
+          <section
+            aria-label={`${release.version} release notes`}
+            className="mt-10 sm:mt-12"
+          >
             <ChangelogRelease
               release={release}
+              isLatest={release.id === mockReleases[0].id}
               showReadMore={false}
               titleAs="h1"
             />

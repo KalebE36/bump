@@ -10,7 +10,7 @@ export default async function SettingsPage() {
       title="Settings"
       description={`Product, repository, and ${publicConfig.changelogTitle.toLowerCase()} settings.`}
     >
-      <div className="border-t border-border py-10 text-sm text-muted-foreground">
+      <div className="border-y border-border py-8 text-sm text-muted-foreground">
         Settings controls will appear here.
       </div>
     </AdminShell>

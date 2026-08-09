@@ -11,6 +11,11 @@ type CompareResponse = Awaited<
   >
 >;
 type GitHubComparisonCommit = CompareResponse["data"]["commits"][number];
+type ListCommitsResponse = Awaited<
+  ReturnType<InstallationOctokit["rest"]["repos"]["listCommits"]>
+>;
+type GitHubRepositoryCommit = ListCommitsResponse["data"][number];
+type GitHubRangeCommit = GitHubComparisonCommit | GitHubRepositoryCommit;
 type AssociatedPullRequestResponse = Awaited<
   ReturnType<
     InstallationOctokit["rest"]["repos"]["listPullRequestsAssociatedWithCommit"]
@@ -217,6 +222,7 @@ const COMPARE_PAGE_SIZE = 100;
 const GITHUB_COMPARISON_FILE_LIMIT = 300;
 const GITHUB_PULL_REQUEST_FILE_LIMIT = 3_000;
 export const MAX_RELEASE_GENERATION_COMMITS = 250;
+const MAX_HISTORICAL_RANGE_COMMITS = MAX_RELEASE_GENERATION_COMMITS + 1;
 
 export class GitHubChangeRangeTooLargeError extends Error {
   readonly commitCount: number;
@@ -496,7 +502,12 @@ async function collectComparisonSummary({
   baseSha: string;
   headSha: string;
   includeRangeCommits: boolean;
-}) {
+}): Promise<{
+  response: CompareResponse["data"];
+  commitCount: number;
+  generationHeadSha: string;
+  commits: GitHubRangeCommit[];
+}> {
   const request = {
     owner,
     repo,
@@ -540,6 +551,40 @@ async function collectComparisonSummary({
       commitCount: firstPage.data.total_commits,
       generationHeadSha,
       commits: [] as GitHubComparisonCommit[],
+    };
+  }
+
+  if (firstPage.data.status === "identical") {
+    const recentCommits: GitHubRepositoryCommit[] = [];
+    const pageCount = Math.ceil(
+      MAX_HISTORICAL_RANGE_COMMITS / COMPARE_PAGE_SIZE,
+    );
+
+    for (let page = 1; page <= pageCount; page += 1) {
+      const response = await octokit.rest.repos.listCommits({
+        owner,
+        repo,
+        sha: headSha,
+        per_page: COMPARE_PAGE_SIZE,
+        page,
+      });
+      const remainingCommitCount =
+        MAX_HISTORICAL_RANGE_COMMITS - recentCommits.length;
+      recentCommits.push(...response.data.slice(0, remainingCommitCount));
+
+      if (
+        response.data.length < COMPARE_PAGE_SIZE ||
+        recentCommits.length === MAX_HISTORICAL_RANGE_COMMITS
+      ) {
+        break;
+      }
+    }
+
+    return {
+      response: firstPage.data,
+      commitCount: firstPage.data.total_commits,
+      generationHeadSha: headSha,
+      commits: recentCommits.reverse(),
     };
   }
 

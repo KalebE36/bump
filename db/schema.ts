@@ -151,6 +151,7 @@ export const releaseRepositoryRanges = pgTable(
     baseSha: text("base_sha").notNull(),
     cursorSha: text("cursor_sha").notNull(),
     headSha: text("head_sha").notNull(),
+    nextCursorSha: text("next_cursor_sha").notNull(),
     createdAt: createdAt(),
   },
   (table) => [

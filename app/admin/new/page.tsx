@@ -5,7 +5,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { DocumentNavigationLink } from "@/components/document-navigation-link";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { getDb } from "@/db";
 import {
@@ -43,17 +42,17 @@ type RepositoryBacklog = {
 };
 
 const generationErrors: Record<string, string> = {
-  invalid_selection: "Select at least one repository with changes.",
+  invalid_selection: "Select at least one repository and a valid commit range.",
   invalid_repository: "Choose a connected repository.",
   invalid_range:
-    "That commit range is not a valid forward segment of the tracked branch.",
+    "That commit range is not a valid segment of the tracked branch history.",
   skip_not_acknowledged:
     "Confirm that publishing this custom start will skip earlier pending commits.",
   github_unavailable:
     "Bump could not read that repository. Check the GitHub App installation and try again.",
   github_compare_failed:
     "GitHub could not collect one or more selected repository ranges.",
-  no_changes: "That repository is already up to date.",
+  no_changes: "Those commit boundaries do not select any changes.",
   history_diverged:
     "The tracked branch no longer continues from the saved cursor. Review that repository before generating.",
   range_too_large:
@@ -225,31 +224,36 @@ export default async function NewReleasePage({
       ) : null}
 
       {draftReleases.length > 0 ? (
-        <section className="mb-6 rounded-xl border border-border bg-muted/30 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="mb-8 border-y border-border">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4">
             <div>
               <h2 className="text-sm font-semibold">Existing drafts</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Continue one, or select a different repository combination
-                below.
+                Continue a draft or start with the repository changes below.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {draftReleases.slice(0, 3).map((draft) => (
-                <Link
-                  key={draft.id}
-                  href={`/admin/releases/${draft.id}`}
-                  className={buttonVariants({ variant: "outline", size: "sm" })}
-                >
-                  {draft.title ?? "Untitled draft"}
-                  <Badge variant="secondary">
-                    {draft.repositoryCount} repo
-                    {draft.repositoryCount === 1 ? "" : "s"}
-                  </Badge>
-                </Link>
-              ))}
-            </div>
+            <p className="text-xs text-muted-foreground">
+              {draftReleases.length} open
+            </p>
           </div>
+          <ul className="divide-y divide-border border-t border-border/70">
+            {draftReleases.slice(0, 3).map((draft) => (
+              <li key={draft.id}>
+                <Link
+                  href={`/admin/releases/${draft.id}`}
+                  className="flex items-center justify-between gap-4 py-3 text-sm transition-colors hover:text-muted-foreground"
+                >
+                  <span className="truncate font-medium">
+                    {draft.title ?? "Untitled draft"}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {draft.repositoryCount} repo
+                    {draft.repositoryCount === 1 ? "" : "s"} · Continue →
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
         </section>
       ) : null}
 

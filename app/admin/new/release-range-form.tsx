@@ -1,12 +1,11 @@
 "use client";
 
 import {
+  ChevronDown,
   CircleAlert,
   CircleCheck,
   GitBranch,
   GitCommitHorizontal,
-  GitPullRequest,
-  Layers3,
 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -66,17 +65,22 @@ function commitOptionLabel(commit: CommitOption) {
 function initialSelection(
   repository: ReleaseRangeFormRepository,
 ): RangeSelection {
+  const isHistorical = repository.summary?.status === "identical";
   const canGenerate =
-    repository.summary?.status === "ahead" &&
+    (repository.summary?.status === "ahead"
+      ? repository.commits.length > 0
+      : isHistorical && repository.commits.length >= 2) &&
     repository.error === null &&
-    repository.commits.length > 0;
+    repository.summary !== null;
   const defaultHeadIndex = repository.commits.findIndex(
     (commit) => commit.sha === repository.summary?.generationHeadSha,
   );
 
   return {
-    included: canGenerate,
-    baseSha: repository.cursorSha,
+    included: canGenerate && !isHistorical,
+    baseSha: isHistorical
+      ? (repository.commits.at(-2)?.sha ?? repository.cursorSha)
+      : repository.cursorSha,
     headSha:
       repository.commits[defaultHeadIndex]?.sha ??
       repository.commits.at(-1)?.sha ??
@@ -102,6 +106,14 @@ export function ReleaseRangeForm({
         ]),
       ),
   );
+  const [expandedRanges, setExpandedRanges] = useState<Set<string>>(
+    () =>
+      new Set(
+        repositories
+          .filter((repository) => repository.focused)
+          .map((repository) => repository.id),
+      ),
+  );
   const totals = useMemo(
     () =>
       repositories.reduce(
@@ -110,15 +122,25 @@ export function ReleaseRangeForm({
 
           if (selection?.included) {
             result.repositories += 1;
+            const baseIndex =
+              selection.baseSha === repository.cursorSha &&
+              repository.summary?.status !== "identical"
+                ? -1
+                : repository.commits.findIndex(
+                    (commit) => commit.sha === selection.baseSha,
+                  );
+            const headIndex = repository.commits.findIndex(
+              (commit) => commit.sha === selection.headSha,
+            );
 
-            if (selection.baseSha === selection.headSha) {
-              result.hasEqualBoundaries = true;
+            if (baseIndex < 0 ? headIndex < 0 : baseIndex >= headIndex) {
+              result.hasInvalidBoundaries = true;
             }
           }
 
           return result;
         },
-        { repositories: 0, hasEqualBoundaries: false },
+        { repositories: 0, hasInvalidBoundaries: false },
       ),
     [repositories, selections],
   );
@@ -133,60 +155,101 @@ export function ReleaseRangeForm({
     }));
   }
 
+  function toggleRange(repositoryId: string) {
+    setExpandedRanges((current) => {
+      const next = new Set(current);
+
+      if (next.has(repositoryId)) {
+        next.delete(repositoryId);
+      } else {
+        next.add(repositoryId);
+      }
+
+      return next;
+    });
+  }
+
   return (
     <form action={generateReleaseAction}>
-      <section className="mb-5 flex flex-col gap-5 rounded-xl border border-border bg-muted/20 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <section
+        aria-labelledby="repository-changes-heading"
+        className="flex flex-col gap-3 border-y border-border py-5 sm:flex-row sm:items-end sm:justify-between"
+      >
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Layers3 className="size-5 text-muted-foreground" aria-hidden="true" />
-            <h2 className="font-semibold">
-              {totals.repositories} repositor
-              {totals.repositories === 1 ? "y" : "ies"} selected
-            </h2>
-          </div>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Repositories with changes are included by default. Choose the exact
-            commit range for each one before generating.
+          <h2 id="repository-changes-heading" className="text-base font-semibold">
+            Repository changes
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">
+            New work is selected automatically. Customize a range only when
+            this release needs a checkpoint or older history.
           </p>
         </div>
-        <GenerateReleaseButton
-          disabled={
-            totals.repositories === 0 || totals.hasEqualBoundaries
-          }
-        />
+        <p className="shrink-0 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">
+            {totals.repositories}
+          </span>{" "}
+          selected
+        </p>
       </section>
 
-      <div className="space-y-4">
+      <div className="divide-y divide-border border-b border-border">
         {repositories.map((repository) => {
           const selection = selections[repository.id];
           const summary = repository.summary;
           const isUpToDate = summary?.status === "identical";
+          const isHistorical = isUpToDate;
           const canGenerate =
-            summary?.status === "ahead" &&
             repository.error === null &&
-            repository.commits.length > 0;
+            (summary?.status === "ahead"
+              ? repository.commits.length > 0
+              : isHistorical && repository.commits.length >= 2);
           const included = selection?.included ?? false;
           const selectedBaseSha = selection?.baseSha;
           const selectedHeadSha = selection?.headSha;
           const leavesLaterCommits = selectedHeadSha !== summary?.headSha;
           const hasLaterCommitOptions =
             (summary?.commitCount ?? 0) > repository.commits.length;
+          const isHistoricalWindowLimited =
+            isHistorical && repository.commits.length === 251;
+          const selectedBaseIndex =
+            selectedBaseSha === repository.cursorSha && !isHistorical
+              ? -1
+              : repository.commits.findIndex(
+                  (commit) => commit.sha === selectedBaseSha,
+                );
+          const selectedHeadIndex = repository.commits.findIndex(
+            (commit) => commit.sha === selectedHeadSha,
+          );
+          const hasInvalidDisplayOrder =
+            selectedBaseIndex < 0
+              ? selectedHeadIndex < 0
+              : selectedBaseIndex >= selectedHeadIndex;
+          const hasCustomStart =
+            !isHistorical && selectedBaseSha !== repository.cursorSha;
+          const rangeIsExpanded =
+            expandedRanges.has(repository.id) ||
+            hasCustomStart ||
+            hasInvalidDisplayOrder;
+          const selectedHead = repository.commits.find(
+            (commit) => commit.sha === selectedHeadSha,
+          );
+          const selectedBase = repository.commits.find(
+            (commit) => commit.sha === selectedBaseSha,
+          );
           const checkboxId = `repository-${repository.id}`;
           const rangeDescriptionId = `range-description-${repository.id}`;
+          const rangeControlsId = `range-controls-${repository.id}`;
 
           return (
             <section
               key={repository.id}
               className={cn(
-                "rounded-xl border p-5 sm:p-6",
-                repository.focused
-                  ? "border-foreground/25 ring-1 ring-foreground/5"
-                  : "border-border",
-                !canGenerate && "bg-muted/15",
-                canGenerate && !included && "bg-muted/20 opacity-75",
+                "py-5 sm:py-6",
+                repository.focused && "-mx-3 bg-muted/25 px-3 sm:-mx-4 sm:px-4",
+                !canGenerate && "opacity-70",
               )}
             >
-              <div className="flex items-start gap-4">
+              <div className="flex items-start gap-3 sm:gap-4">
                 <input
                   id={checkboxId}
                   type="checkbox"
@@ -201,11 +264,11 @@ export function ReleaseRangeForm({
                     }))
                   }
                   aria-label={`Include ${repository.fullName}`}
-                  className="mt-1 size-4 shrink-0 rounded border-input accent-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  className="mt-0.5 size-4 shrink-0 rounded border-input accent-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 />
 
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <label
@@ -227,34 +290,49 @@ export function ReleaseRangeForm({
                           <Badge variant="destructive">Needs attention</Badge>
                         ) : null}
                         {canGenerate && !included ? (
-                          <Badge variant="outline">Not included</Badge>
+                          <Badge variant="outline">
+                            {isHistorical ? "History available" : "Not included"}
+                          </Badge>
+                        ) : null}
+                        {isHistorical && included ? (
+                          <Badge variant="outline">Historical</Badge>
                         ) : null}
                       </div>
-                      <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                      <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                         <span className="inline-flex items-center gap-1.5">
-                          <GitBranch className="size-4" aria-hidden="true" />
+                          <GitBranch className="size-3.5" aria-hidden="true" />
                           {repository.branch}
                         </span>
+                        {summary ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <GitCommitHorizontal
+                              className="size-3.5"
+                              aria-hidden="true"
+                            />
+                            {isHistorical
+                              ? "No new commits"
+                              : `${summary.commitCount} pending commit${summary.commitCount === 1 ? "" : "s"}`}
+                          </span>
+                        ) : null}
                         <span className="font-mono text-xs">
                           cursor {repository.cursorSha.slice(0, 7)}
                         </span>
                       </p>
-                      {summary ? (
-                        <div className="mt-4 flex flex-wrap gap-3">
-                          <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
-                            <GitPullRequest className="size-4" aria-hidden="true" />
-                            PRs recalculated during generation
-                          </span>
-                          <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
-                            <GitCommitHorizontal className="size-4" aria-hidden="true" />
-                            {summary.commitCount} pending commit
-                            {summary.commitCount === 1 ? "" : "s"}
-                          </span>
-                        </div>
-                      ) : (
-                        <p className="mt-4 text-sm text-destructive">
+                      {summary ? null : (
+                        <p className="mt-2 text-sm text-destructive">
                           GitHub counts are currently unavailable.
                         </p>
+                      )}
+                      {canGenerate && included && selectedHeadSha ? (
+                        <p className="mt-2 text-sm text-muted-foreground">
+                          {isHistorical
+                            ? `History ${selectedBase?.shortSha ?? selectedBaseSha?.slice(0, 7)} → ${selectedHead?.shortSha ?? selectedHeadSha.slice(0, 7)}; publishing keeps the cursor in place.`
+                            : leavesLaterCommits
+                              ? `Checkpoint through ${selectedHead?.shortSha ?? selectedHeadSha.slice(0, 7)}; later commits stay pending.`
+                              : `Through ${selectedHead?.shortSha ?? selectedHeadSha.slice(0, 7)} on ${repository.branch}.`}
+                        </p>
+                      ) : (
+                        null
                       )}
                       {repository.error === "history_diverged" && summary ? (
                         <p className="mt-3 text-sm text-destructive">
@@ -262,25 +340,67 @@ export function ReleaseRangeForm({
                           commits behind the cursor).
                         </p>
                       ) : null}
+                      {isHistorical &&
+                      repository.error === null &&
+                      repository.commits.length < 2 ? (
+                        <p className="mt-3 text-sm text-muted-foreground">
+                          This repository needs at least two commits before a
+                          historical range can be selected.
+                        </p>
+                      ) : null}
                     </div>
                     <Link
                       href={`/admin/repositories/${repository.id}`}
-                      className={buttonVariants({ variant: "ghost" })}
+                      className={cn(
+                        buttonVariants({ variant: "link", size: "sm" }),
+                        "h-auto self-start px-0 text-muted-foreground",
+                      )}
                     >
-                      Review repository
+                      Review
                     </Link>
                   </div>
 
-                  {canGenerate && selectedBaseSha && selectedHeadSha ? (
-                    <fieldset
-                      disabled={!included}
-                      aria-describedby={rangeDescriptionId}
-                      className="mt-5 rounded-lg border border-border bg-background/70 p-4 disabled:opacity-60"
-                    >
-                      <legend className="px-1 text-sm font-semibold">
-                        Commit range
-                      </legend>
-                      <div className="grid gap-4 sm:grid-cols-2">
+                  {canGenerate && included && selectedBaseSha && selectedHeadSha ? (
+                    <div className="mt-3">
+                      {!rangeIsExpanded ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleRange(repository.id)}
+                          aria-expanded="false"
+                          aria-controls={rangeControlsId}
+                          className="group inline-flex items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+                        >
+                          Customize range
+                          <ChevronDown
+                            className="size-3.5 transition-transform group-hover:translate-y-0.5"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ) : null}
+
+                      <fieldset
+                        id={rangeControlsId}
+                        disabled={!included}
+                        aria-describedby={rangeDescriptionId}
+                        className={cn(
+                          "border-l-2 border-border pl-4 disabled:opacity-60 sm:pl-5",
+                          !rangeIsExpanded && "hidden",
+                        )}
+                      >
+                        <legend className="sr-only">Commit range</legend>
+                        <div className="flex items-center justify-between gap-4">
+                          <p className="text-sm font-semibold">Commit range</p>
+                          {!hasCustomStart && !hasInvalidDisplayOrder ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleRange(repository.id)}
+                              className="text-xs font-medium text-muted-foreground hover:text-foreground"
+                            >
+                              Done
+                            </button>
+                          ) : null}
+                        </div>
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
                         <label className="grid gap-1.5 text-sm font-medium">
                           Changes after
                           <select
@@ -294,20 +414,24 @@ export function ReleaseRangeForm({
                             }
                             className={selectClassName()}
                           >
-                            <option value={repository.cursorSha}>
-                              {repository.cursorSha.slice(0, 7)} · Saved cursor
-                              {repository.cursorLabel
-                                ? ` · ${repository.cursorLabel}`
-                                : ""}
-                            </option>
-                            {repository.commits.map((commit) => (
+                            {!isHistorical ? (
+                              <option value={repository.cursorSha}>
+                                {repository.cursorSha.slice(0, 7)} · Saved cursor
+                                {repository.cursorLabel
+                                  ? ` · ${repository.cursorLabel}`
+                                  : ""}
+                              </option>
+                            ) : null}
+                            {repository.commits
+                              .slice(0, isHistorical ? -1 : undefined)
+                              .map((commit) => (
                               <option
                                 key={commit.sha}
                                 value={commit.sha}
                               >
                                 {commitOptionLabel(commit)}
                               </option>
-                            ))}
+                              ))}
                           </select>
                         </label>
 
@@ -339,49 +463,59 @@ export function ReleaseRangeForm({
                             ))}
                           </select>
                         </label>
-                      </div>
-                      <p
-                        id={rangeDescriptionId}
-                        className="mt-3 text-xs leading-5 text-muted-foreground"
-                      >
-                        The start boundary is excluded; the end commit is
-                        included. GitHub validates the exact ancestry and commit
-                        set when you generate.
-                        {leavesLaterCommits
-                          ? " Later branch commits will remain for the next release."
-                          : ""}
-                      </p>
-                      {selectedBaseSha === selectedHeadSha ? (
-                        <p className="mt-2 text-xs leading-5 text-destructive">
-                          Choose different start and end boundaries.
-                        </p>
-                      ) : null}
-                      {hasLaterCommitOptions ? (
-                        <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                          The picker shows the next {repository.commits.length}{" "}
-                          commits, Bump&apos;s safe generation window. Publish a
-                          checkpoint to make later commits selectable.
-                        </p>
-                      ) : null}
-                      {selectedBaseSha !== repository.cursorSha ? (
-                        <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-900 dark:text-amber-200">
-                          <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                          <label className="flex cursor-pointer items-start gap-2">
-                            <input
-                              type="checkbox"
-                              name={`acknowledgeSkippedCommits:${repository.id}`}
-                              value="yes"
-                              required
-                              className="mt-0.5 size-3.5 shrink-0 accent-current"
-                            />
-                            I understand that publishing advances this repository&apos;s
-                            cursor past the earlier pending commits between its
-                            saved cursor and this custom start, so those changes
-                            will not appear in a later draft.
-                          </label>
                         </div>
-                      ) : null}
-                    </fieldset>
+                        <p
+                          id={rangeDescriptionId}
+                          className="mt-2 text-xs leading-5 text-muted-foreground"
+                        >
+                          Start is excluded; end is included. GitHub validates
+                          ancestry during generation.
+                          {isHistorical
+                            ? " Publishing this historical range leaves the saved cursor unchanged."
+                            : leavesLaterCommits
+                              ? " Later branch commits remain for the next release."
+                              : ""}
+                        </p>
+                        {hasInvalidDisplayOrder ? (
+                          <p className="mt-2 text-xs leading-5 text-destructive">
+                            Choose an end commit that appears after the start in
+                            this branch history.
+                          </p>
+                        ) : null}
+                        {hasLaterCommitOptions ? (
+                          <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                            Showing the next {repository.commits.length} commits.
+                            Publish this checkpoint to select later work.
+                          </p>
+                        ) : null}
+                        {isHistoricalWindowLimited ? (
+                          <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                            Showing the latest 251 boundaries, for a range of up
+                            to 250 commits.
+                          </p>
+                        ) : null}
+                        {hasCustomStart ? (
+                          <div className="mt-3 flex items-start gap-2 border-l-2 border-amber-500/50 bg-amber-500/8 px-3 py-2 text-xs leading-5 text-amber-900 dark:text-amber-200">
+                            <CircleAlert
+                              className="mt-0.5 size-4 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <label className="flex cursor-pointer items-start gap-2">
+                              <input
+                                type="checkbox"
+                                name={`acknowledgeSkippedCommits:${repository.id}`}
+                                value="yes"
+                                required
+                                className="mt-0.5 size-3.5 shrink-0 accent-current"
+                              />
+                              Publishing skips the earlier pending commits
+                              between the saved cursor and this custom start. I
+                              understand they will not appear in a later draft.
+                            </label>
+                          </div>
+                        ) : null}
+                      </fieldset>
+                    </div>
                   ) : null}
                 </div>
               </div>
@@ -390,12 +524,22 @@ export function ReleaseRangeForm({
         })}
       </div>
 
-      <div className="mt-6 flex justify-end">
-        <GenerateReleaseButton
-          disabled={
-            totals.repositories === 0 || totals.hasEqualBoundaries
-          }
-        />
+      <div className="sticky bottom-0 z-10 -mx-4 mt-8 border-t border-border bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
+          <p className="text-sm text-muted-foreground">
+            {totals.repositories === 0
+              ? "Select at least one repository to continue."
+              : totals.hasInvalidBoundaries
+                ? "Review the highlighted commit range."
+                : `${totals.repositories} repositor${totals.repositories === 1 ? "y" : "ies"} ready to generate.`}
+          </p>
+          <GenerateReleaseButton
+            label="Generate draft"
+            disabled={
+              totals.repositories === 0 || totals.hasInvalidBoundaries
+            }
+          />
+        </div>
       </div>
     </form>
   );

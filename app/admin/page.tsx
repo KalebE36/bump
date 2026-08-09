@@ -9,7 +9,6 @@ import {
 import Link from "next/link";
 import { getDb } from "@/db";
 import { repositories } from "@/db/schema";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { DocumentNavigationLink } from "@/components/document-navigation-link";
 import { requireAdminSession } from "@/lib/auth";
@@ -121,11 +120,12 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
       ) : null}
 
       {connectedRepositories.length === 0 ? (
-        <section className="rounded-xl border border-dashed border-border bg-muted/20 px-6 py-16 text-center">
-          <span className="mx-auto flex size-11 items-center justify-center rounded-xl border border-border bg-background text-muted-foreground shadow-sm">
-            <GitFork className="size-5" aria-hidden="true" />
-          </span>
-          <h2 className="mt-5 text-lg font-semibold tracking-tight">
+        <section className="border-y border-dashed border-border bg-muted/20 px-6 py-14 text-center">
+          <GitFork
+            className="mx-auto size-5 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <h2 className="mt-4 text-lg font-semibold tracking-tight">
             No repository connected
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
@@ -144,28 +144,28 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           </DocumentNavigationLink>
         </section>
       ) : (
-        <section aria-labelledby="connected-repositories-heading">
-          <div className="mb-4 flex items-center justify-between">
+        <section
+          aria-labelledby="connected-repositories-heading"
+          className="border-y border-border"
+        >
+          <div className="flex items-center justify-between gap-4 py-4">
             <h2
               id="connected-repositories-heading"
               className="text-base font-semibold"
             >
               Connected repositories
             </h2>
-            <Badge variant="secondary">
-              {connectedRepositories.length}
-            </Badge>
+            <p className="text-sm tabular-nums text-muted-foreground">
+              {connectedRepositories.length} total
+            </p>
           </div>
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+          <ul className="divide-y divide-border border-t border-border">
             {connectedRepositories.map((repository) => (
               <li key={repository.id}>
                 <Link
                   href={`/admin/repositories/${repository.id}`}
-                  className="flex items-center gap-4 p-5 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+                  className="flex items-center gap-4 px-1 py-5 transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
                 >
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                    <GitFork className="size-4" aria-hidden="true" />
-                  </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">
                       {repository.owner}/{repository.name}
@@ -181,9 +181,6 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
                       </span>
                     </p>
                   </div>
-                  <Badge variant="secondary" className="hidden sm:inline-flex">
-                    Connected
-                  </Badge>
                   <ChevronRight
                     className="size-4 shrink-0 text-muted-foreground"
                     aria-hidden="true"

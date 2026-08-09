@@ -2,7 +2,6 @@ import { countDistinct, desc, eq } from "drizzle-orm";
 import {
   CircleAlert,
   CircleCheck,
-  Clock3,
   ExternalLink,
   GitBranch,
   GitCommitHorizontal,
@@ -223,15 +222,18 @@ export default async function RepositoryPage({
         </div>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-border p-6">
-          <div className="flex items-center justify-between gap-4">
-            <h2 className="text-base font-semibold">Connection</h2>
-            <Badge variant={githubAvailable ? "secondary" : "destructive"}>
+      <div className="divide-y divide-border border-y border-border">
+        <section className="grid gap-5 py-7 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-8">
+          <div>
+            <h2 className="text-sm font-semibold">Connection</h2>
+            <Badge
+              variant={githubAvailable ? "secondary" : "destructive"}
+              className="mt-3"
+            >
               {githubAvailable ? "GitHub connected" : "GitHub unavailable"}
             </Badge>
           </div>
-          <dl className="mt-6 grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-4 text-sm">
+          <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-4 text-sm">
             <dt className="text-muted-foreground">Provider</dt>
             <dd className="font-medium capitalize">{repository.provider}</dd>
             <dt className="text-muted-foreground">Repository ID</dt>
@@ -249,159 +251,175 @@ export default async function RepositoryPage({
           </dl>
         </section>
 
-        <section className="rounded-xl border border-border p-6">
-          <h2 className="text-base font-semibold">Tracked branch</h2>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            New changelogs compare changes from the saved cursor on this branch.
-          </p>
-          <form action={updateBranchAction} className="mt-5 space-y-4">
-            <div className="space-y-2">
-              <label htmlFor="branch" className="text-sm font-medium">
-                Branch
-              </label>
-              <select
-                id="branch"
-                name="branch"
-                defaultValue={repository.defaultBranch}
-                disabled={!githubAvailable}
-                required
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {!branchIsAvailable ? (
-                  <option value={repository.defaultBranch}>
-                    {repository.defaultBranch} (currently unavailable)
-                  </option>
-                ) : null}
-                {branches.map((branch) => (
-                  <option key={branch.name} value={branch.name}>
-                    {branch.name}
-                    {branch.isProtected ? " · protected" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <Button type="submit" disabled={!githubAvailable}>
-              <GitBranch data-icon="inline-start" />
-              Update tracked branch
-            </Button>
-          </form>
-          <p className="mt-3 text-xs leading-5 text-muted-foreground">
-            Changing branches resets the changelog cursor to the selected
-            branch&apos;s current HEAD, so the next release starts from there.
-          </p>
-          <div className="mt-5 border-t border-border pt-5 text-sm">
-            <p className="flex items-center gap-2 font-medium">
-              <GitCommitHorizontal
-                className="size-4 text-muted-foreground"
-                aria-hidden="true"
-              />
-              Cursor {repository.changelogCursorSha.slice(0, 7)}
+        <section className="grid gap-5 py-7 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-8">
+          <h2 className="text-sm font-semibold">Tracked branch</h2>
+          <div>
+            <p className="text-sm leading-6 text-muted-foreground">
+              New changelogs compare changes from the saved cursor on this
+              branch.
             </p>
-            {repository.changelogCursorLabel ? (
-              <p className="mt-1 text-muted-foreground">
-                {repository.changelogCursorLabel}
+            <form
+              action={updateBranchAction}
+              className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end"
+            >
+              <div className="min-w-0 flex-1 space-y-2">
+                <label htmlFor="branch" className="text-sm font-medium">
+                  Branch
+                </label>
+                <select
+                  id="branch"
+                  name="branch"
+                  defaultValue={repository.defaultBranch}
+                  disabled={!githubAvailable}
+                  required
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {!branchIsAvailable ? (
+                    <option value={repository.defaultBranch}>
+                      {repository.defaultBranch} (currently unavailable)
+                    </option>
+                  ) : null}
+                  {branches.map((branch) => (
+                    <option key={branch.name} value={branch.name}>
+                      {branch.name}
+                      {branch.isProtected ? " · protected" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Button type="submit" disabled={!githubAvailable}>
+                <GitBranch data-icon="inline-start" />
+                Update tracked branch
+              </Button>
+            </form>
+            <p className="mt-3 text-xs leading-5 text-muted-foreground">
+              Changing branches resets the changelog cursor to the selected
+              branch&apos;s current HEAD, so the next release starts from there.
+            </p>
+            <div className="mt-5 border-t border-border pt-5 text-sm">
+              <p className="flex items-center gap-2 font-medium">
+                <GitCommitHorizontal
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                Cursor {repository.changelogCursorSha.slice(0, 7)}
               </p>
-            ) : null}
+              {repository.changelogCursorLabel ? (
+                <p className="mt-1 text-muted-foreground">
+                  {repository.changelogCursorLabel}
+                </p>
+              ) : null}
+            </div>
           </div>
         </section>
-      </div>
 
-      <section className="mt-6 rounded-xl border border-border p-6">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+        <section className="grid gap-5 py-7 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-8">
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold">Release backlog</h2>
-              {backlogSummary?.status === "identical" ? (
-                <Badge variant="secondary">Up to date</Badge>
-              ) : null}
-              {backlogSummary &&
-              backlogSummary.status !== "ahead" &&
-              backlogSummary.status !== "identical" ? (
-                <Badge variant="destructive">History diverged</Badge>
-              ) : null}
+            <h2 className="text-sm font-semibold">Release backlog</h2>
+            {backlogSummary?.status === "identical" ? (
+              <Badge variant="secondary" className="mt-3">
+                Up to date
+              </Badge>
+            ) : null}
+            {backlogSummary &&
+            backlogSummary.status !== "ahead" &&
+            backlogSummary.status !== "identical" ? (
+              <Badge variant="destructive" className="mt-3">
+                History diverged
+              </Badge>
+            ) : null}
+          </div>
+          <div>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+                Changes on {repository.defaultBranch} since the last published
+                release cursor.
+              </p>
+              <Link
+                href={`/admin/new?repository=${repository.id}`}
+                className={buttonVariants({
+                  variant:
+                    backlogSummary?.status === "ahead"
+                      ? "default"
+                      : "outline",
+                })}
+              >
+                Create release
+              </Link>
             </div>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Changes on {repository.defaultBranch} since the last published
-              release cursor.
-            </p>
             {backlogSummary ? (
-              <div className="mt-4 flex flex-wrap gap-3">
-                <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
-                  <GitCommitHorizontal className="size-4" aria-hidden="true" />
-                  {backlogSummary.commitCount} commit
-                  {backlogSummary.commitCount === 1 ? "" : "s"}
-                </span>
-                <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
-                  {backlogSummary.pullRequestCount === null
-                    ? "PR count unavailable"
-                    : `${backlogSummary.pullRequestCount} pull request${backlogSummary.pullRequestCount === 1 ? "" : "s"}`}
-                </span>
-              </div>
+              <dl className="mt-5 grid max-w-md grid-cols-2 gap-6 border-t border-border pt-5">
+                <div>
+                  <dt className="text-xs text-muted-foreground">Commits</dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">
+                    {backlogSummary.commitCount}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">
+                    Pull requests
+                  </dt>
+                  <dd className="mt-1 text-lg font-semibold tabular-nums">
+                    {backlogSummary.pullRequestCount ?? "Unavailable"}
+                  </dd>
+                </div>
+              </dl>
             ) : (
-              <p className="mt-4 text-sm text-muted-foreground">
+              <p className="mt-5 text-sm text-muted-foreground">
                 Backlog counts are temporarily unavailable from GitHub.
               </p>
             )}
           </div>
-          <Link
-            href={`/admin/new?repository=${repository.id}`}
-            className={buttonVariants({
-              variant:
-                backlogSummary?.status === "ahead" ? "default" : "outline",
-            })}
-          >
-            Create release
-          </Link>
-        </div>
-      </section>
+        </section>
 
-      <section className="mt-6 rounded-xl border border-border">
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <h2 className="text-base font-semibold">Recent releases</h2>
-          <Badge variant="secondary">{releaseCount}</Badge>
-        </div>
-        {recentReleases.length > 0 ? (
-          <ul className="divide-y divide-border">
-            {recentReleases.map((release) => (
-              <li key={release.id}>
-                <Link
-                  href={`/admin/releases/${release.id}`}
-                  className="flex items-center gap-4 px-6 py-4 transition-colors hover:bg-muted/50"
-                >
-                  <Clock3
-                    className="size-4 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                    {release.version ?? "Untitled draft"}
-                  </span>
-                  <span className="hidden text-sm text-muted-foreground sm:inline">
-                    {release.releaseDate ??
-                      detailDateFormatter.format(release.createdAt)}
-                  </span>
-                  <Badge
-                    variant={
-                      release.status === "published" ? "secondary" : "outline"
-                    }
+        <section className="grid gap-5 py-7 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-8">
+          <div>
+            <h2 className="text-sm font-semibold">Recent releases</h2>
+            <p className="mt-2 text-sm tabular-nums text-muted-foreground">
+              {releaseCount} total
+            </p>
+          </div>
+          {recentReleases.length > 0 ? (
+            <ul className="divide-y divide-border">
+              {recentReleases.map((release) => (
+                <li key={release.id}>
+                  <Link
+                    href={`/admin/releases/${release.id}`}
+                    className="flex items-center gap-4 py-4 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {release.status}
-                  </Badge>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="px-6 py-8 text-sm text-muted-foreground">
-            No releases have been created for this repository yet.
-          </p>
-        )}
-      </section>
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                      {release.version ?? "Untitled draft"}
+                    </span>
+                    <span className="hidden text-sm text-muted-foreground sm:inline">
+                      {release.releaseDate ??
+                        detailDateFormatter.format(release.createdAt)}
+                    </span>
+                    <Badge
+                      variant={
+                        release.status === "published"
+                          ? "secondary"
+                          : "outline"
+                      }
+                    >
+                      {release.status}
+                    </Badge>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              No releases have been created for this repository yet.
+            </p>
+          )}
+        </section>
+      </div>
 
-      <section className="mt-8 rounded-xl border border-destructive/30 p-6">
-        <h2 className="text-base font-semibold text-destructive">
+      <section className="mt-10 grid gap-5 border-y border-destructive/30 py-7 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-8">
+        <h2 className="text-sm font-semibold text-destructive">
           Danger zone
         </h2>
-        <div className="mt-3 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
             Disconnecting stops this repository from appearing in future
             drafts. Existing product releases and the repository on GitHub are

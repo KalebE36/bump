@@ -36,6 +36,13 @@
       "when": 1786311194609,
       "tag": "0004_custom_release_bases",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1786312966339,
+      "tag": "0005_release_range_next_cursor",
+      "breakpoints": true
     }
   ]
 }

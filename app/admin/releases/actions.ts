@@ -59,6 +59,7 @@ type PublishRange = {
   disconnectedAt: Date | null;
   branch: string;
   cursorSha: string;
+  nextCursorSha: string;
   baseSha: string;
   headSha: string;
 };
@@ -76,25 +77,55 @@ async function verifyPublishRangeOnGitHub(range: PublishRange) {
 
   try {
     const octokit = await getGitHubApp().getInstallationOctokit(installationId);
+    const compare = async (baseSha: string, headSha: string) => {
+      if (baseSha === headSha) {
+        return "identical";
+      }
+
+      const { data } = await octokit.rest.repos.compareCommitsWithBasehead({
+        owner: range.owner,
+        repo: range.name,
+        basehead: `${baseSha}...${headSha}`,
+        per_page: 1,
+        page: 1,
+      });
+
+      return data.status;
+    };
     const { data: branch } = await octokit.rest.repos.getBranch({
       owner: range.owner,
       repo: range.name,
       branch: range.branch,
     });
+    const trackedHeadSha = branch.commit.sha;
 
-    if (branch.commit.sha !== range.headSha) {
-      const { data: comparison } =
-        await octokit.rest.repos.compareCommitsWithBasehead({
-          owner: range.owner,
-          repo: range.name,
-          basehead: `${range.headSha}...${branch.commit.sha}`,
-          per_page: 1,
-          page: 1,
-        });
+    if (
+      !["ahead", "identical"].includes(
+        await compare(range.headSha, trackedHeadSha),
+      ) ||
+      !["ahead", "identical"].includes(
+        await compare(range.cursorSha, trackedHeadSha),
+      ) ||
+      (await compare(range.baseSha, range.headSha)) !== "ahead"
+    ) {
+      throw new StaleDraftError();
+    }
 
-      if (comparison.status !== "ahead") {
+    if (range.nextCursorSha === range.cursorSha) {
+      if (
+        !["ahead", "identical"].includes(
+          await compare(range.headSha, range.cursorSha),
+        )
+      ) {
         throw new StaleDraftError();
       }
+    } else if (
+      range.nextCursorSha !== range.headSha ||
+      (await compare(range.cursorSha, range.headSha)) !== "ahead" ||
+      (range.baseSha !== range.cursorSha &&
+        (await compare(range.cursorSha, range.baseSha)) !== "ahead")
+    ) {
+      throw new StaleDraftError();
     }
   } catch (error) {
     if (error instanceof StaleDraftError) {
@@ -359,7 +390,12 @@ export async function updateReleaseAction(
           disposition: "omitted",
           omissionReason: "Not referenced by an included release item.",
         })
-        .where(eq(releaseSources.releaseId, releaseId));
+        .where(
+          and(
+            eq(releaseSources.releaseId, releaseId),
+            eq(releaseSources.disposition, "included"),
+          ),
+        );
 
       if (retainedItemIds.length > 0) {
         const linkedSources = await transaction
@@ -403,6 +439,7 @@ export async function updateReleaseAction(
           disconnectedAt: repositories.disconnectedAt,
           branch: releaseRepositoryRanges.branch,
           cursorSha: releaseRepositoryRanges.cursorSha,
+          nextCursorSha: releaseRepositoryRanges.nextCursorSha,
           baseSha: releaseRepositoryRanges.baseSha,
           headSha: releaseRepositoryRanges.headSha,
         })
@@ -428,7 +465,9 @@ export async function updateReleaseAction(
             range.repositoryProductId !== releaseForVerification.productId ||
             range.disconnectedAt !== null ||
             range.currentBranch !== range.branch ||
-            range.changelogCursorSha !== range.cursorSha,
+            range.changelogCursorSha !== range.cursorSha ||
+            (range.nextCursorSha !== range.cursorSha &&
+              range.nextCursorSha !== range.headSha),
         )
       ) {
         throw new StaleDraftError();
@@ -466,6 +505,7 @@ export async function updateReleaseAction(
             disconnectedAt: repositories.disconnectedAt,
             branch: releaseRepositoryRanges.branch,
             cursorSha: releaseRepositoryRanges.cursorSha,
+            nextCursorSha: releaseRepositoryRanges.nextCursorSha,
             baseSha: releaseRepositoryRanges.baseSha,
             headSha: releaseRepositoryRanges.headSha,
           })
@@ -487,6 +527,8 @@ export async function updateReleaseAction(
               range.disconnectedAt !== null ||
               range.currentBranch !== range.branch ||
               range.changelogCursorSha !== range.cursorSha ||
+              (range.nextCursorSha !== range.cursorSha &&
+                range.nextCursorSha !== range.headSha) ||
               !rangesForVerification.some(
                 (verifiedRange) =>
                   verifiedRange.repositoryId === range.repositoryId &&
@@ -496,6 +538,7 @@ export async function updateReleaseAction(
                   verifiedRange.currentBranch === range.currentBranch &&
                   verifiedRange.branch === range.branch &&
                   verifiedRange.cursorSha === range.cursorSha &&
+                  verifiedRange.nextCursorSha === range.nextCursorSha &&
                   verifiedRange.baseSha === range.baseSha &&
                   verifiedRange.headSha === range.headSha,
               ),
@@ -517,11 +560,15 @@ export async function updateReleaseAction(
           .where(eq(releases.id, releaseId));
 
         for (const range of ranges) {
+          if (range.nextCursorSha === range.cursorSha) {
+            continue;
+          }
+
           const [advancedRepository] = await transaction
             .update(repositories)
             .set({
-              changelogCursorSha: range.headSha,
-              changelogCursorLabel: `Published ${version} at ${range.headSha.slice(0, 7)}`,
+              changelogCursorSha: range.nextCursorSha,
+              changelogCursorLabel: `Published ${version} at ${range.nextCursorSha.slice(0, 7)}`,
               updatedAt: publishedAt,
             })
             .where(

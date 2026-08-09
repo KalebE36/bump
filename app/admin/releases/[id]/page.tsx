@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import {
+  ChevronDown,
   CircleAlert,
   ExternalLink,
   GitCommitHorizontal,
@@ -8,7 +9,6 @@ import {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChangelogRelease } from "@/app/_components/changelog-release";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { getDb } from "@/db";
 import {
@@ -27,8 +27,46 @@ import { ReleaseEditor } from "./release-editor";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+type StoredSourceDecision = {
+  sourceId: string;
+  disposition: "included" | "duplicate" | "internal";
+  reason: string;
+  representativeSourceId: string | null;
+};
+
 function publicReleasePath(version: string) {
   return `/releases/${encodeURIComponent(version)}`;
+}
+
+function readSourceDecision(
+  context: Record<string, unknown>,
+): StoredSourceDecision | null {
+  const decision = context.sourceDecision;
+
+  if (!decision || typeof decision !== "object") {
+    return null;
+  }
+
+  const value = decision as Record<string, unknown>;
+
+  if (
+    typeof value.sourceId !== "string" ||
+    (value.disposition !== "included" &&
+      value.disposition !== "duplicate" &&
+      value.disposition !== "internal") ||
+    typeof value.reason !== "string" ||
+    (value.representativeSourceId !== null &&
+      typeof value.representativeSourceId !== "string")
+  ) {
+    return null;
+  }
+
+  return {
+    sourceId: value.sourceId,
+    disposition: value.disposition as StoredSourceDecision["disposition"],
+    reason: value.reason,
+    representativeSourceId: value.representativeSourceId,
+  };
 }
 
 export default async function AdminReleasePage({
@@ -73,6 +111,7 @@ export default async function AdminReleasePage({
         disconnectedAt: repositories.disconnectedAt,
         branch: releaseRepositoryRanges.branch,
         cursorSha: releaseRepositoryRanges.cursorSha,
+        nextCursorSha: releaseRepositoryRanges.nextCursorSha,
         baseSha: releaseRepositoryRanges.baseSha,
         headSha: releaseRepositoryRanges.headSha,
       })
@@ -96,6 +135,9 @@ export default async function AdminReleasePage({
         title: releaseSources.title,
         url: releaseSources.url,
         author: releaseSources.author,
+        disposition: releaseSources.disposition,
+        omissionReason: releaseSources.omissionReason,
+        context: releaseSources.context,
         createdAt: releaseSources.createdAt,
         repositoryId: repositories.id,
         repositoryOwner: repositories.owner,
@@ -148,8 +190,13 @@ export default async function AdminReleasePage({
     : null;
   const releaseLabel = release.version ?? release.title ?? "Draft release";
   const repositoryLabel = `${ranges.length} repositor${ranges.length === 1 ? "y" : "ies"}`;
-  const customBaseRanges = ranges.filter(
-    (range) => range.cursorSha !== range.baseSha,
+  const historicalRanges = ranges.filter(
+    (range) => range.nextCursorSha === range.cursorSha,
+  );
+  const skippedRanges = ranges.filter(
+    (range) =>
+      range.nextCursorSha !== range.cursorSha &&
+      range.cursorSha !== range.baseSha,
   );
 
   return (
@@ -169,70 +216,101 @@ export default async function AdminReleasePage({
         ) : undefined
       }
     >
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+      <div className="mb-6">
         <Link
           href="/admin/new"
           className="text-sm text-muted-foreground hover:text-foreground"
         >
           ← Product releases
         </Link>
-        <div className="flex flex-wrap items-center gap-2">
-          {release.generationModel ? (
-            <Badge variant="outline">{release.generationModel}</Badge>
-          ) : null}
-          {release.promptVersion ? (
-            <Badge variant="outline">{release.promptVersion}</Badge>
-          ) : null}
-          <Badge
-            variant={release.status === "published" ? "secondary" : "outline"}
-          >
-            {release.status}
-          </Badge>
-        </div>
       </div>
 
-      <div className="mb-6 flex flex-wrap gap-2">
-        {ranges.map((range) => {
-          const label = (
-            <>
-              <span className="font-medium">
-                {range.owner}/{range.repository}
-              </span>
-              <span className="font-mono text-muted-foreground">
-                {range.cursorSha !== range.baseSha
-                  ? `${range.cursorSha.slice(0, 7)} → (${range.baseSha.slice(0, 7)}…${range.headSha.slice(0, 7)}]`
-                  : `${range.baseSha.slice(0, 7)}…${range.headSha.slice(0, 7)}`}
-              </span>
-            </>
-          );
-          const className =
-            "inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs";
-
-          return range.disconnectedAt ? (
-            <span key={range.id} className={cn(className, "opacity-60")}>
-              {label}
+      <details className="group mb-6 border-y border-border">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-3 text-sm [&::-webkit-details-marker]:hidden">
+          <span>
+            <span className="font-medium">Release sources</span>
+            <span className="ml-2 text-muted-foreground">
+              {repositoryLabel}
             </span>
-          ) : (
-            <Link
-              key={range.id}
-              href={`/admin/repositories/${range.repositoryId}`}
-              className={cn(className, "hover:bg-muted/50")}
-            >
-              {label}
-            </Link>
-          );
-        })}
-      </div>
+          </span>
+          <ChevronDown
+            className="size-4 text-muted-foreground transition-transform group-open:rotate-180"
+            aria-hidden="true"
+          />
+        </summary>
+        <div className="divide-y divide-border border-t border-border">
+          {ranges.map((range) => {
+            const label = (
+              <>
+                <span className="font-medium">
+                  {range.owner}/{range.repository}
+                </span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {range.nextCursorSha === range.cursorSha
+                    ? `Historical ${range.baseSha.slice(0, 7)}…${range.headSha.slice(0, 7)} · cursor stays ${range.cursorSha.slice(0, 7)}`
+                    : range.cursorSha !== range.baseSha
+                      ? `${range.cursorSha.slice(0, 7)} → (${range.baseSha.slice(0, 7)}…${range.headSha.slice(0, 7)}]`
+                      : `${range.baseSha.slice(0, 7)}…${range.headSha.slice(0, 7)}`}
+                </span>
+              </>
+            );
+            const className =
+              "grid gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center";
 
-      {release.status === "draft" && customBaseRanges.length > 0 ? (
+            return range.disconnectedAt ? (
+              <span key={range.id} className={cn(className, "opacity-60")}>
+                {label}
+              </span>
+            ) : (
+              <Link
+                key={range.id}
+                href={`/admin/repositories/${range.repositoryId}`}
+                className={cn(
+                  className,
+                  "transition-colors hover:text-muted-foreground",
+                )}
+              >
+                {label}
+              </Link>
+            );
+          })}
+          {release.generationModel || release.promptVersion ? (
+            <p className="py-3 text-xs text-muted-foreground">
+              Generated
+              {release.generationModel
+                ? ` with ${release.generationModel}`
+                : ""}
+              {release.promptVersion
+                ? ` · prompt ${release.promptVersion}`
+                : ""}
+            </p>
+          ) : null}
+        </div>
+      </details>
+
+      {release.status === "draft" && historicalRanges.length > 0 ? (
+        <div className="mb-6 flex items-start gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm leading-6">
+          <GitCommitHorizontal
+            className="mt-1 size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <p>
+            This draft includes historical commits from {historicalRanges.length}{" "}
+            repositor{historicalRanges.length === 1 ? "y" : "ies"}. Publishing
+            keeps their saved cursors unchanged.
+          </p>
+        </div>
+      ) : null}
+
+      {release.status === "draft" && skippedRanges.length > 0 ? (
         <div
           role="alert"
           className="mb-6 flex items-start gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-sm leading-6 text-amber-900 dark:text-amber-200"
         >
           <CircleAlert className="mt-1 size-4 shrink-0" aria-hidden="true" />
           <p>
-            This draft uses a custom start for {customBaseRanges.length}{" "}
-            repositor{customBaseRanges.length === 1 ? "y" : "ies"}. Publishing
+            This draft uses a custom forward start for {skippedRanges.length}{" "}
+            repositor{skippedRanges.length === 1 ? "y" : "ies"}. Publishing
             advances each cursor to its selected end, permanently skipping the
             commits between the saved cursor and custom start.
           </p>
@@ -292,11 +370,14 @@ export default async function AdminReleasePage({
             author: source.author,
             repositoryId: source.repositoryId,
             repositoryName: `${source.repositoryOwner}/${source.repositoryName}`,
+            disposition: source.disposition,
+            omissionReason: source.omissionReason,
+            decision: readSourceDecision(source.context),
           }))}
         />
       ) : (
-        <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_18rem]">
-          <div className="rounded-xl border border-border px-5 pt-8 sm:px-8">
+        <div className="space-y-10">
+          <div className="min-w-0">
             <ChangelogRelease
               release={{
                 id: release.id,
@@ -316,14 +397,23 @@ export default async function AdminReleasePage({
                 })),
               }}
               showReadMore={false}
-              titleAs="h1"
+              titleAs="h2"
             />
           </div>
-          <aside className="h-fit rounded-xl border border-border p-5">
-            <h2 className="text-sm font-semibold">GitHub evidence</h2>
-            <ul className="mt-4 space-y-3">
+          <details className="group border-y border-border">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 text-sm [&::-webkit-details-marker]:hidden">
+              <span className="font-semibold">GitHub evidence</span>
+              <span className="flex items-center gap-2 text-xs text-muted-foreground">
+                {sources.length}
+                <ChevronDown
+                  className="size-4 transition-transform group-open:rotate-180"
+                  aria-hidden="true"
+                />
+              </span>
+            </summary>
+            <ul className="max-h-[32rem] divide-y divide-border overflow-y-auto border-t border-border">
               {sources.map((source) => (
-                <li key={source.id} className="flex items-start gap-2 text-sm">
+                <li key={source.id} className="flex items-start gap-2 py-3 text-sm">
                   {source.kind === "pull_request" ? (
                     <GitPullRequest
                       className="mt-0.5 size-4 shrink-0 text-muted-foreground"
@@ -362,7 +452,7 @@ export default async function AdminReleasePage({
                 </li>
               ))}
             </ul>
-          </aside>
+          </details>
         </div>
       )}
     </AdminShell>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { publicConfig } from "@/lib/public-config";
 import { logoutAction } from "../actions";
 import { ThemeToggle } from "../../_components/theme-toggle";
 
@@ -13,7 +14,6 @@ type AdminShellProps = {
 };
 
 const adminLinks = [
-  { href: "/admin", label: "Dashboard" },
   { href: "/admin/new", label: "New release" },
   { href: "/admin/settings", label: "Settings" },
 ];
@@ -27,9 +27,17 @@ export function AdminShell({
 }: AdminShellProps) {
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b border-border bg-background/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center px-4 sm:px-6">
-          <nav className="hidden items-center gap-1 lg:flex" aria-label="Admin navigation">
+          <Link href="/admin" className="flex items-center gap-1.5 text-sm">
+            <span className="font-semibold">{publicConfig.appName}</span>
+            <span aria-hidden="true">/</span>
+            <span>Admin</span>
+          </Link>
+          <nav
+            className="ml-6 hidden items-center gap-1 lg:flex"
+            aria-label="Admin navigation"
+          >
             {adminLinks.map((link) => (
               <Link
                 key={link.href}
@@ -41,7 +49,10 @@ export function AdminShell({
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-1">
-            <Link href="/" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+            <Link
+              href="/"
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
+            >
               View site
             </Link>
             <form action={logoutAction}>
@@ -52,7 +63,10 @@ export function AdminShell({
             <ThemeToggle />
           </div>
         </div>
-        <nav className="overflow-x-auto border-t border-border lg:hidden" aria-label="Mobile admin navigation">
+        <nav
+          className="overflow-x-auto border-t border-border lg:hidden"
+          aria-label="Mobile admin navigation"
+        >
           <div className="mx-auto flex h-11 w-max items-center gap-1 px-4">
             {adminLinks.map((link) => (
               <Link
@@ -68,19 +82,25 @@ export function AdminShell({
       </header>
 
       <main className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
-        <header className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
+        <header className="flex flex-col gap-6 border-b border-border pb-8 sm:flex-row sm:items-end sm:justify-between sm:pb-10">
+          <div className="min-w-0">
             {eyebrow ? (
               <p className="mb-2 text-xs font-semibold tracking-widest text-muted-foreground uppercase">
                 {eyebrow}
               </p>
             ) : null}
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
-            <p className="mt-3 max-w-3xl leading-7 text-muted-foreground">{description}</p>
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+              {title}
+            </h1>
+            <p className="mt-3 max-w-3xl leading-7 text-muted-foreground">
+              {description}
+            </p>
           </div>
-          {actions ? <div className="flex shrink-0 gap-2">{actions}</div> : null}
+          {actions ? (
+            <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>
+          ) : null}
         </header>
-        <div className="mt-10">{children}</div>
+        <div className="pt-8 sm:pt-10">{children}</div>
       </main>
     </div>
   );

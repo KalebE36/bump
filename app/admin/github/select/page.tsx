@@ -4,7 +4,6 @@ import { getDb } from "@/db";
 import { repositories as repositoryTable } from "@/db/schema";
 import { AdminShell } from "@/app/admin/_components/admin-shell";
 import { DocumentNavigationLink } from "@/components/document-navigation-link";
-import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { requireAdminSession } from "@/lib/auth";
 import { getInstallationRepositories } from "@/lib/github";
@@ -46,7 +45,7 @@ export default async function RepositorySelectionPage({
         title="Choose a repository"
         description="The GitHub installation could not be identified."
       >
-        <div className="rounded-xl border border-border p-8 text-sm text-muted-foreground">
+        <div className="border-y border-border bg-muted/20 px-4 py-8 text-sm text-muted-foreground">
           Return to the dashboard and start the connection again.
         </div>
       </AdminShell>
@@ -133,7 +132,7 @@ export default async function RepositorySelectionPage({
       ) : null}
 
       {repositories.length > 0 ? (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+        <ul className="divide-y divide-border border-y border-border">
           {repositories.map((repository) => {
             const isConnected = connectedRepositoryIds.has(
               String(repository.id),
@@ -147,10 +146,10 @@ export default async function RepositorySelectionPage({
             return (
               <li
                 key={repository.id}
-                className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center"
+                className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center"
               >
                 <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <span className="mt-0.5 shrink-0 text-muted-foreground">
                     {repository.isPrivate ? (
                       <LockKeyhole className="size-4" aria-hidden="true" />
                     ) : (
@@ -162,7 +161,7 @@ export default async function RepositorySelectionPage({
                       href={repository.htmlUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="truncate text-sm font-semibold hover:underline"
+                      className="block truncate text-sm font-semibold hover:underline"
                     >
                       {repository.fullName}
                     </a>
@@ -173,7 +172,9 @@ export default async function RepositorySelectionPage({
                 </div>
 
                 {isConnected ? (
-                  <Badge variant="secondary">Connected</Badge>
+                  <span className="text-sm font-medium text-muted-foreground">
+                    Connected
+                  </span>
                 ) : (
                   <form action={connectAction}>
                     <Button type="submit">Connect</Button>
@@ -184,7 +185,7 @@ export default async function RepositorySelectionPage({
           })}
         </ul>
       ) : (
-        <div className="rounded-xl border border-dashed border-border px-6 py-12 text-center">
+        <section className="border-y border-dashed border-border bg-muted/20 px-6 py-12 text-center">
           <GitFork
             className="mx-auto size-6 text-muted-foreground"
             aria-hidden="true"
@@ -208,7 +209,7 @@ export default async function RepositorySelectionPage({
             Manage GitHub access
             <ExternalLink data-icon="inline-end" />
           </a>
-        </div>
+        </section>
       )}
     </AdminShell>
   );

@@ -27,6 +27,7 @@ import {
   generateReleaseDraft,
   ReleaseGenerationError,
   type GenerateReleaseDraftInput,
+  type GeneratedReleaseSourceDecision,
 } from "@/lib/release-generator";
 import { getDefaultProduct } from "@/lib/products";
 
@@ -48,11 +49,16 @@ type RepositoryGenerationErrorCode =
   | "no_changes"
   | "range_too_large";
 
-type SelectedRepository = {
+type RequestedRepository = {
   repository: Repository;
   requestedBaseSha: string;
   requestedHeadSha: string;
   acknowledgedSkippedCommits: boolean;
+};
+
+type SelectedRepository = RequestedRepository & {
+  rangeMode: "forward" | "historical";
+  nextCursorSha: string;
 };
 
 type CollectedRepositoryEvidence = SelectedRepository & {
@@ -63,6 +69,7 @@ type DraftRange = {
   repositoryId: string;
   branch: string;
   cursorSha: string;
+  nextCursorSha: string;
   baseSha: string;
   headSha: string;
 };
@@ -180,6 +187,7 @@ function rangeKey(range: DraftRange) {
     range.repositoryId,
     range.branch,
     range.cursorSha,
+    range.nextCursorSha,
     range.baseSha,
     range.headSha,
   ]);
@@ -195,6 +203,7 @@ function findMatchingDraftId(rows: DraftRangeRow[], ranges: DraftRange[]) {
       repositoryId: row.repositoryId,
       branch: row.branch,
       cursorSha: row.cursorSha,
+      nextCursorSha: row.nextCursorSha,
       baseSha: row.baseSha,
       headSha: row.headSha,
     };
@@ -220,7 +229,7 @@ async function verifyRepositoryRange({
   requestedBaseSha,
   requestedHeadSha,
   acknowledgedSkippedCommits,
-}: SelectedRepository) {
+}: RequestedRepository) {
   const installationId = Number(repository.installationId);
 
   if (!Number.isSafeInteger(installationId) || installationId <= 0) {
@@ -230,20 +239,11 @@ async function verifyRepositoryRange({
     );
   }
 
-  if (
-    requestedBaseSha !== repository.changelogCursorSha &&
-    !acknowledgedSkippedCommits
-  ) {
-    throw new RepositoryGenerationError(
-      repository.id,
-      "skip_not_acknowledged",
-    );
-  }
-
   let trackedHeadSha: string;
   let baseToHeadStatus: string;
   let comparisonCommitCount: number;
   let cursorToBaseStatus = "identical";
+  let cursorToTrackedStatus = "identical";
   let requestedHeadToTrackedStatus = "identical";
 
   try {
@@ -264,6 +264,18 @@ async function verifyRepositoryRange({
       });
     baseToHeadStatus = comparison.status;
     comparisonCommitCount = comparison.total_commits;
+
+    if (repository.changelogCursorSha !== trackedHeadSha) {
+      const { data: cursorToTrackedComparison } =
+        await octokit.rest.repos.compareCommitsWithBasehead({
+          owner: repository.owner,
+          repo: repository.name,
+          basehead: `${repository.changelogCursorSha}...${trackedHeadSha}`,
+          per_page: 1,
+          page: 1,
+        });
+      cursorToTrackedStatus = cursorToTrackedComparison.status;
+    }
 
     if (requestedBaseSha !== repository.changelogCursorSha) {
       const { data: cursorComparison } =
@@ -302,13 +314,6 @@ async function verifyRepositoryRange({
     throw new RepositoryGenerationError(repository.id, "invalid_range");
   }
 
-  if (
-    requestedBaseSha !== repository.changelogCursorSha &&
-    cursorToBaseStatus !== "ahead"
-  ) {
-    throw new RepositoryGenerationError(repository.id, "invalid_range");
-  }
-
   if (baseToHeadStatus !== "ahead") {
     throw new RepositoryGenerationError(
       repository.id,
@@ -319,6 +324,39 @@ async function verifyRepositoryRange({
   if (comparisonCommitCount > MAX_RELEASE_GENERATION_COMMITS) {
     throw new RepositoryGenerationError(repository.id, "range_too_large");
   }
+
+  if (cursorToTrackedStatus === "identical") {
+    return {
+      rangeMode: "historical" as const,
+      nextCursorSha: repository.changelogCursorSha,
+    };
+  }
+
+  if (cursorToTrackedStatus !== "ahead") {
+    throw new RepositoryGenerationError(repository.id, "history_diverged");
+  }
+
+  if (
+    requestedBaseSha !== repository.changelogCursorSha &&
+    cursorToBaseStatus !== "ahead"
+  ) {
+    throw new RepositoryGenerationError(repository.id, "invalid_range");
+  }
+
+  if (
+    requestedBaseSha !== repository.changelogCursorSha &&
+    !acknowledgedSkippedCommits
+  ) {
+    throw new RepositoryGenerationError(
+      repository.id,
+      "skip_not_acknowledged",
+    );
+  }
+
+  return {
+    rangeMode: "forward" as const,
+    nextCursorSha: requestedHeadSha,
+  };
 }
 
 function prepareGenerationInput(
@@ -398,9 +436,29 @@ function prepareGenerationInput(
 
 function buildPendingSources(
   collectedRepositories: CollectedRepositoryEvidence[],
-  referencedSourceIds: Set<string>,
+  sourceDecisionsById: ReadonlyMap<string, GeneratedReleaseSourceDecision>,
   generationInputSourceIds: Set<string>,
 ) {
+  function classification(evidenceSourceId: string) {
+    const decision = sourceDecisionsById.get(evidenceSourceId);
+
+    if (generationInputSourceIds.has(evidenceSourceId) && !decision) {
+      throw new Error(`Missing source decision for ${evidenceSourceId}`);
+    }
+
+    return {
+      decision,
+      disposition:
+        decision?.disposition === "included"
+          ? ("included" as const)
+          : ("omitted" as const),
+      omissionReason:
+        decision?.disposition === "included"
+          ? null
+          : decision?.reason ?? "Excluded from the bounded generation input.",
+    };
+  }
+
   return collectedRepositories.flatMap(({ repository, evidence }) => [
     ...evidence.pullRequests.map(
       (pullRequest): PendingReleaseSource => {
@@ -408,7 +466,7 @@ function buildPendingSources(
           repository.id,
           pullRequest.sourceId,
         );
-        const isReferenced = referencedSourceIds.has(evidenceSourceId);
+        const sourceClassification = classification(evidenceSourceId);
 
         return {
           repositoryId: repository.id,
@@ -419,14 +477,11 @@ function buildPendingSources(
           description: pullRequest.description,
           url: pullRequest.url,
           author: pullRequest.author,
-          disposition: isReferenced ? "included" : "omitted",
-          omissionReason: isReferenced
-            ? null
-            : generationInputSourceIds.has(evidenceSourceId)
-              ? "Not selected for customer-facing release notes."
-              : "Excluded from the bounded generation input.",
+          disposition: sourceClassification.disposition,
+          omissionReason: sourceClassification.omissionReason,
           context: {
             sourceId: evidenceSourceId,
+            sourceDecision: sourceClassification.decision ?? null,
             mergedAt: pullRequest.mergedAt,
             createdAt: pullRequest.createdAt,
             updatedAt: pullRequest.updatedAt,
@@ -451,7 +506,7 @@ function buildPendingSources(
         repository.id,
         commit.sourceId,
       );
-      const isReferenced = referencedSourceIds.has(evidenceSourceId);
+      const sourceClassification = classification(evidenceSourceId);
 
       return {
         repositoryId: repository.id,
@@ -461,14 +516,11 @@ function buildPendingSources(
         description: commit.description,
         url: commit.url,
         author: commit.author,
-        disposition: isReferenced ? "included" : "omitted",
-        omissionReason: isReferenced
-          ? null
-          : generationInputSourceIds.has(evidenceSourceId)
-            ? "Not selected for customer-facing release notes."
-            : "Excluded from the bounded generation input.",
+        disposition: sourceClassification.disposition,
+        omissionReason: sourceClassification.omissionReason,
         context: {
           sourceId: evidenceSourceId,
+          sourceDecision: sourceClassification.decision ?? null,
           sha: commit.sha,
           shortSha: commit.shortSha,
           message: commit.message,
@@ -558,8 +610,8 @@ export async function generateReleaseAction(formData: FormData) {
   }
 
   const productId = product.id;
-  const selectedRepositories = selectedRepositoryRows.map(
-    (repository): SelectedRepository => {
+  const requestedRepositories = selectedRepositoryRows.map(
+    (repository): RequestedRepository => {
       const requestedRange = requestedRangeByRepositoryId.get(repository.id)!;
 
       return {
@@ -571,9 +623,18 @@ export async function generateReleaseAction(formData: FormData) {
       };
     },
   );
+  let selectedRepositories: SelectedRepository[];
 
   try {
-    await mapWithConcurrency(selectedRepositories, 3, verifyRepositoryRange);
+    const validations = await mapWithConcurrency(
+      requestedRepositories,
+      3,
+      verifyRepositoryRange,
+    );
+    selectedRepositories = requestedRepositories.map((repository, index) => ({
+      ...repository,
+      ...validations[index],
+    }));
   } catch (error) {
     if (error instanceof RepositoryGenerationError) {
       redirect(newReleaseUrl(error.code, error.repositoryId));
@@ -583,10 +644,16 @@ export async function generateReleaseAction(formData: FormData) {
   }
 
   const requestedRanges = selectedRepositories.map(
-    ({ repository, requestedBaseSha, requestedHeadSha }): DraftRange => ({
+    ({
+      repository,
+      requestedBaseSha,
+      requestedHeadSha,
+      nextCursorSha,
+    }): DraftRange => ({
       repositoryId: repository.id,
       branch: repository.defaultBranch,
       cursorSha: repository.changelogCursorSha,
+      nextCursorSha,
       baseSha: requestedBaseSha,
       headSha: requestedHeadSha,
     }),
@@ -597,6 +664,7 @@ export async function generateReleaseAction(formData: FormData) {
       repositoryId: releaseRepositoryRanges.repositoryId,
       branch: releaseRepositoryRanges.branch,
       cursorSha: releaseRepositoryRanges.cursorSha,
+      nextCursorSha: releaseRepositoryRanges.nextCursorSha,
       baseSha: releaseRepositoryRanges.baseSha,
       headSha: releaseRepositoryRanges.headSha,
     })
@@ -690,8 +758,8 @@ export async function generateReleaseAction(formData: FormData) {
     );
   }
 
-  const referencedSourceIds = new Set(
-    draft.items.flatMap((item) => item.sourceIds),
+  const sourceDecisionsById = new Map(
+    draft.sourceDecisions.map((decision) => [decision.sourceId, decision]),
   );
   const generationInputSourceIds = new Set(
     generationInput.repositories.flatMap((repository) =>
@@ -700,7 +768,7 @@ export async function generateReleaseAction(formData: FormData) {
   );
   const sourceRows = buildPendingSources(
     collectedRepositories,
-    referencedSourceIds,
+    sourceDecisionsById,
     generationInputSourceIds,
   );
 
@@ -762,6 +830,7 @@ export async function generateReleaseAction(formData: FormData) {
           repositoryId: releaseRepositoryRanges.repositoryId,
           branch: releaseRepositoryRanges.branch,
           cursorSha: releaseRepositoryRanges.cursorSha,
+          nextCursorSha: releaseRepositoryRanges.nextCursorSha,
           baseSha: releaseRepositoryRanges.baseSha,
           headSha: releaseRepositoryRanges.headSha,
         })
@@ -801,13 +870,30 @@ export async function generateReleaseAction(formData: FormData) {
               outputTokens: draft.generation.outputTokens,
               totalTokens: draft.generation.totalTokens,
             },
+            sourceCoverage: {
+              collected: sourceRows.length,
+              evaluated: draft.sourceDecisions.length,
+              included: draft.sourceDecisions.filter(
+                (decision) => decision.disposition === "included",
+              ).length,
+              duplicate: draft.sourceDecisions.filter(
+                (decision) => decision.disposition === "duplicate",
+              ).length,
+              internal: draft.sourceDecisions.filter(
+                (decision) => decision.disposition === "internal",
+              ).length,
+              excludedFromGeneration:
+                sourceRows.length - generationInputSourceIds.size,
+            },
             repositories: collectedRepositories.map(
-              ({ repository, evidence }) => ({
+              ({ repository, evidence, nextCursorSha, rangeMode }) => ({
                 repositoryId: repository.id,
                 owner: repository.owner,
                 name: repository.name,
                 branch: repository.defaultBranch,
                 cursorSha: repository.changelogCursorSha,
+                nextCursorSha,
+                rangeMode,
                 comparison: evidence.comparison,
                 counts: evidence.counts,
                 completeness: evidence.completeness,
@@ -828,14 +914,17 @@ export async function generateReleaseAction(formData: FormData) {
       const savedRanges = await transaction
         .insert(releaseRepositoryRanges)
         .values(
-          collectedRepositories.map(({ repository, evidence }) => ({
-            releaseId: savedRelease.id,
-            repositoryId: repository.id,
-            branch: repository.defaultBranch,
-            cursorSha: repository.changelogCursorSha,
-            baseSha: evidence.comparison.baseSha,
-            headSha: evidence.comparison.headSha,
-          })),
+          collectedRepositories.map(
+            ({ repository, evidence, nextCursorSha }) => ({
+              releaseId: savedRelease.id,
+              repositoryId: repository.id,
+              branch: repository.defaultBranch,
+              cursorSha: repository.changelogCursorSha,
+              nextCursorSha,
+              baseSha: evidence.comparison.baseSha,
+              headSha: evidence.comparison.headSha,
+            }),
+          ),
         )
         .returning({
           id: releaseRepositoryRanges.id,

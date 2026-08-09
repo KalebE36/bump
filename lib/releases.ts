@@ -4,14 +4,15 @@ import { and, asc, desc, eq, isNotNull, lt, or } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   releaseItems,
+  releaseRepositoryVersionAliases,
   releases,
-  repositories,
   type ReleaseItemCategory,
 } from "@/db/schema";
 import type {
   ChangelogRelease,
   ChangelogReleasePage,
 } from "@/lib/changelog";
+import { getDefaultProduct } from "@/lib/products";
 
 export const PUBLISHED_RELEASE_PAGE_SIZE = 10;
 
@@ -29,10 +30,6 @@ type PublishedReleaseRow = {
   title: string | null;
   summary: string | null;
   publishedAt: Date | null;
-  repository: {
-    owner: string;
-    name: string;
-  };
   items: Array<{
     id: string;
     category: ReleaseItemCategory;
@@ -86,7 +83,6 @@ function decodeCursor(value: string): ReleaseCursor {
 
 function toPublicRelease(release: PublishedReleaseRow): ChangelogRelease {
   const version = release.version!;
-  const repository = release.repository;
 
   return {
     id: release.id,
@@ -94,9 +90,7 @@ function toPublicRelease(release: PublishedReleaseRow): ChangelogRelease {
     title: release.title ?? `Release ${version}`,
     description: release.summary ?? `See what's new in ${version}.`,
     publishedAt: release.publishedAt!.toISOString(),
-    href: repository
-      ? `/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/${encodeURIComponent(version)}`
-      : undefined,
+    href: `/releases/${encodeURIComponent(version)}`,
     items: release.items.map((item) => ({
       id: item.id,
       category: item.category,
@@ -110,6 +104,7 @@ function toPublicRelease(release: PublishedReleaseRow): ChangelogRelease {
 export async function getPublishedReleasesPage(
   cursorValue?: string,
 ): Promise<ChangelogReleasePage> {
+  const product = await getDefaultProduct();
   const cursor = cursorValue ? decodeCursor(cursorValue) : null;
   const cursorDate = cursor ? new Date(cursor.publishedAt) : null;
   const cursorFilter =
@@ -124,6 +119,7 @@ export async function getPublishedReleasesPage(
       : undefined;
   const rows = await getDb().query.releases.findMany({
     where: and(
+      eq(releases.productId, product.id),
       eq(releases.status, "published"),
       isNotNull(releases.version),
       isNotNull(releases.publishedAt),
@@ -139,12 +135,6 @@ export async function getPublishedReleasesPage(
       publishedAt: true,
     },
     with: {
-      repository: {
-        columns: {
-          owner: true,
-          name: true,
-        },
-      },
       items: {
         orderBy: [asc(releaseItems.sortOrder), asc(releaseItems.id)],
         columns: {
@@ -173,29 +163,15 @@ export async function getPublishedReleasesPage(
 }
 
 export async function getPublishedRelease({
-  owner,
-  repository,
   version,
 }: {
-  owner: string;
-  repository: string;
   version: string;
 }) {
-  const connectedRepository = await getDb().query.repositories.findFirst({
-    where: and(
-      eq(repositories.owner, owner),
-      eq(repositories.name, repository),
-    ),
-    columns: { id: true },
-  });
-
-  if (!connectedRepository) {
-    return null;
-  }
+  const product = await getDefaultProduct();
 
   const release = await getDb().query.releases.findFirst({
     where: and(
-      eq(releases.repositoryId, connectedRepository.id),
+      eq(releases.productId, product.id),
       eq(releases.status, "published"),
       eq(releases.version, version),
       isNotNull(releases.publishedAt),
@@ -208,12 +184,6 @@ export async function getPublishedRelease({
       publishedAt: true,
     },
     with: {
-      repository: {
-        columns: {
-          owner: true,
-          name: true,
-        },
-      },
       items: {
         orderBy: [asc(releaseItems.sortOrder), asc(releaseItems.id)],
         columns: {
@@ -228,4 +198,38 @@ export async function getPublishedRelease({
   });
 
   return release ? toPublicRelease(release) : null;
+}
+
+export async function getLegacyPublishedReleaseVersion({
+  owner,
+  repository,
+  version,
+}: {
+  owner: string;
+  repository: string;
+  version: string;
+}) {
+  const product = await getDefaultProduct();
+  const [match] = await getDb()
+    .select({ version: releases.version })
+    .from(releaseRepositoryVersionAliases)
+    .innerJoin(
+      releases,
+      eq(releases.id, releaseRepositoryVersionAliases.releaseId),
+    )
+    .where(
+      and(
+        eq(releases.productId, product.id),
+        eq(releases.status, "published"),
+        isNotNull(releases.publishedAt),
+        isNotNull(releases.version),
+        eq(releaseRepositoryVersionAliases.productId, product.id),
+        eq(releaseRepositoryVersionAliases.owner, owner),
+        eq(releaseRepositoryVersionAliases.repository, repository),
+        eq(releaseRepositoryVersionAliases.version, version),
+      ),
+    )
+    .limit(1);
+
+  return match?.version ?? null;
 }

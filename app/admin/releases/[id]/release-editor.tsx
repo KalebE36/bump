@@ -35,6 +35,8 @@ type EditorSource = {
   title: string;
   url: string | null;
   author: string | null;
+  repositoryId: string;
+  repositoryName: string;
 };
 
 type EditorItem = {
@@ -52,9 +54,13 @@ type ReleaseEditorProps = {
     version: string;
     title: string;
     summary: string;
-    baseSha: string;
-    headSha: string;
     createdAt: string;
+    repositoryRanges: Array<{
+      repositoryId: string;
+      fullName: string;
+      baseSha: string;
+      headSha: string;
+    }>;
   };
   initialItems: EditorItem[];
   sources: EditorSource[];
@@ -229,7 +235,8 @@ export function ReleaseEditor({
             {commitCount} commit{commitCount === 1 ? "" : "s"}
           </span>
           <span className="font-mono text-xs">
-            {release.baseSha.slice(0, 7)}…{release.headSha.slice(0, 7)}
+            {release.repositoryRanges.length} repo
+            {release.repositoryRanges.length === 1 ? "" : "s"}
           </span>
         </p>
       </div>
@@ -432,7 +439,7 @@ export function ReleaseEditor({
                                 })
                               }
                               className="min-h-24"
-                              maxLength={8_000}
+                              maxLength={4_000}
                             />
                           </div>
                         </div>
@@ -459,7 +466,7 @@ export function ReleaseEditor({
                             {itemSources.map((source) => {
                               const label =
                                 source.kind === "pull_request"
-                                  ? `PR #${source.number}`
+                                  ? `${source.repositoryName} · PR #${source.number}`
                                   : source.title;
 
                               return source.url ? (
@@ -480,7 +487,12 @@ export function ReleaseEditor({
                               );
                             })}
                           </div>
-                        ) : null}
+                        ) : (
+                          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border pt-4 text-xs text-muted-foreground">
+                            <Badge variant="outline">Manual item</Badge>
+                            Not linked to GitHub evidence
+                          </div>
+                        )}
                       </article>
                     );
                   })}
@@ -515,6 +527,9 @@ export function ReleaseEditor({
                       />
                     )}
                     <div className="min-w-0">
+                      <p className="mb-0.5 truncate text-xs text-muted-foreground">
+                        {source.repositoryName}
+                      </p>
                       {source.url ? (
                         <a
                           href={source.url}
@@ -546,8 +561,8 @@ export function ReleaseEditor({
       <div className="sticky bottom-0 z-10 -mx-4 mt-10 border-t border-border bg-background/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
         <div className="mx-auto flex max-w-6xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-muted-foreground">
-            Publishing locks this draft and advances only this repository&apos;s
-            release cursor.
+            Publishing locks this draft and advances all included repository
+            cursors.
           </p>
           <EditorActions />
         </div>

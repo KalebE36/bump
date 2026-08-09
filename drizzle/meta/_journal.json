@@ -22,6 +22,20 @@
       "when": 1786216936553,
       "tag": "0002_curved_shiva",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1786243445422,
+      "tag": "0003_product_repository_ranges",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1786311194609,
+      "tag": "0004_custom_release_bases",
+      "breakpoints": true
     }
   ]
 }

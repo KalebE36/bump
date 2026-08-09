@@ -7,6 +7,7 @@ import { getDb } from "@/db";
 import { repositories } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
 import { getInstallationRepositories } from "@/lib/github";
+import { getDefaultProduct } from "@/lib/products";
 
 function selectionUrl(installationId: number, error: string) {
   const searchParams = new URLSearchParams({
@@ -55,16 +56,23 @@ export async function connectRepositoryAction(
     const providerRepositoryId = String(repository.id);
     const installationIdValue = String(installationId);
     const db = getDb();
+    const product = await getDefaultProduct();
     const [existingRepository] = await db
-      .select({ id: repositories.id })
+      .select({
+        id: repositories.id,
+        disconnectedAt: repositories.disconnectedAt,
+      })
       .from(repositories)
       .where(
-        or(
-          eq(repositories.providerRepositoryId, providerRepositoryId),
-          and(
-            eq(repositories.provider, "github"),
-            eq(repositories.owner, repository.owner),
-            eq(repositories.name, repository.name),
+        and(
+          eq(repositories.productId, product.id),
+          or(
+            eq(repositories.providerRepositoryId, providerRepositoryId),
+            and(
+              eq(repositories.provider, "github"),
+              eq(repositories.owner, repository.owner),
+              eq(repositories.name, repository.name),
+            ),
           ),
         ),
       )
@@ -78,11 +86,20 @@ export async function connectRepositoryAction(
           name: repository.name,
           providerRepositoryId,
           installationId: installationIdValue,
+          disconnectedAt: null,
+          ...(existingRepository.disconnectedAt
+            ? {
+                defaultBranch: repository.defaultBranch,
+                changelogCursorSha: branch.commit.sha,
+                changelogCursorLabel: `Reconnected at ${branch.commit.sha.slice(0, 7)}`,
+              }
+            : {}),
           updatedAt: new Date(),
         })
         .where(eq(repositories.id, existingRepository.id));
     } else {
       await db.insert(repositories).values({
+        productId: product.id,
         provider: "github",
         owner: repository.owner,
         name: repository.name,

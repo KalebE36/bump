@@ -2,6 +2,7 @@
 
 import {
   and,
+  asc,
   eq,
   inArray,
   ne,
@@ -14,12 +15,14 @@ import {
   releaseItemCategories,
   releaseItems,
   releaseItemSources,
+  releaseRepositoryRanges,
   releases,
   releaseSources,
   repositories,
   type ReleaseItemCategory,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
+import { getGitHubApp } from "@/lib/github";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -29,8 +32,8 @@ const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const MAX_TITLE_LENGTH = 160;
 const MAX_SUMMARY_LENGTH = 4_000;
 const MAX_ITEM_TITLE_LENGTH = 200;
-const MAX_ITEM_DESCRIPTION_LENGTH = 8_000;
-const MAX_ITEMS = 100;
+const MAX_ITEM_DESCRIPTION_LENGTH = 4_000;
+const MAX_ITEMS = 60;
 
 export type ReleaseEditorActionState = {
   status: "idle" | "success" | "error";
@@ -45,8 +48,62 @@ type EditableItem = {
   isBreaking: boolean;
 };
 
+type PublishRange = {
+  repositoryId: string;
+  repositoryProductId: string;
+  owner: string;
+  name: string;
+  installationId: string | null;
+  currentBranch: string;
+  changelogCursorSha: string;
+  disconnectedAt: Date | null;
+  branch: string;
+  cursorSha: string;
+  baseSha: string;
+  headSha: string;
+};
+
 class InvalidEditorInputError extends Error {}
 class StaleDraftError extends Error {}
+class PublishGitHubUnavailableError extends Error {}
+
+async function verifyPublishRangeOnGitHub(range: PublishRange) {
+  const installationId = Number(range.installationId);
+
+  if (!Number.isSafeInteger(installationId) || installationId <= 0) {
+    throw new PublishGitHubUnavailableError();
+  }
+
+  try {
+    const octokit = await getGitHubApp().getInstallationOctokit(installationId);
+    const { data: branch } = await octokit.rest.repos.getBranch({
+      owner: range.owner,
+      repo: range.name,
+      branch: range.branch,
+    });
+
+    if (branch.commit.sha !== range.headSha) {
+      const { data: comparison } =
+        await octokit.rest.repos.compareCommitsWithBasehead({
+          owner: range.owner,
+          repo: range.name,
+          basehead: `${range.headSha}...${branch.commit.sha}`,
+          per_page: 1,
+          page: 1,
+        });
+
+      if (comparison.status !== "ahead") {
+        throw new StaleDraftError();
+      }
+    }
+  } catch (error) {
+    if (error instanceof StaleDraftError) {
+      throw error;
+    }
+
+    throw new PublishGitHubUnavailableError();
+  }
+}
 
 function readText(
   formData: FormData,
@@ -65,7 +122,7 @@ function readText(
 function parseItems(formData: FormData): EditableItem[] {
   const rawItems = formData.get("items");
 
-  if (typeof rawItems !== "string" || rawItems.length > 900_000) {
+  if (typeof rawItems !== "string" || rawItems.length > 400_000) {
     throw new InvalidEditorInputError("The release items were invalid.");
   }
 
@@ -129,8 +186,8 @@ function parseItems(formData: FormData): EditableItem[] {
   });
 }
 
-function publicReleasePath(owner: string, repository: string, version: string) {
-  return `/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/${encodeURIComponent(version)}`;
+function publicReleasePath(version: string) {
+  return `/releases/${encodeURIComponent(version)}`;
 }
 
 export async function updateReleaseAction(
@@ -187,16 +244,14 @@ export async function updateReleaseAction(
   }
 
   const db = getDb();
-  let releaseRepository:
-    | { id: string; owner: string; name: string }
-    | undefined;
+  let releaseRepositoryIds: string[] = [];
 
   try {
     await db.transaction(async (transaction) => {
       const [release] = await transaction
         .select({
           id: releases.id,
-          repositoryId: releases.repositoryId,
+          productId: releases.productId,
           status: releases.status,
         })
         .from(releases)
@@ -209,29 +264,13 @@ export async function updateReleaseAction(
         );
       }
 
-      const [repository] = await transaction
-        .select({
-          id: repositories.id,
-          owner: repositories.owner,
-          name: repositories.name,
-        })
-        .from(repositories)
-        .where(eq(repositories.id, release.repositoryId))
-        .limit(1);
-
-      if (!repository) {
-        throw new InvalidEditorInputError("The repository is no longer connected.");
-      }
-
-      releaseRepository = repository;
-
       if (version) {
         const [duplicateVersion] = await transaction
           .select({ id: releases.id })
           .from(releases)
           .where(
             and(
-              eq(releases.repositoryId, release.repositoryId),
+              eq(releases.productId, release.productId),
               eq(releases.version, version),
               ne(releases.id, releaseId),
             ),
@@ -240,7 +279,7 @@ export async function updateReleaseAction(
 
         if (duplicateVersion) {
           throw new InvalidEditorInputError(
-            `${repository.owner}/${repository.name} already has a ${version} release.`,
+            `This product already has a ${version} release.`,
           );
         }
       }
@@ -343,14 +382,68 @@ export async function updateReleaseAction(
     });
 
     if (intent === "publish") {
+      const [releaseForVerification] = await db
+        .select({
+          id: releases.id,
+          productId: releases.productId,
+          status: releases.status,
+        })
+        .from(releases)
+        .where(eq(releases.id, releaseId))
+        .limit(1);
+      const rangesForVerification: PublishRange[] = await db
+        .select({
+          repositoryId: repositories.id,
+          repositoryProductId: repositories.productId,
+          owner: repositories.owner,
+          name: repositories.name,
+          installationId: repositories.installationId,
+          currentBranch: repositories.defaultBranch,
+          changelogCursorSha: repositories.changelogCursorSha,
+          disconnectedAt: repositories.disconnectedAt,
+          branch: releaseRepositoryRanges.branch,
+          cursorSha: releaseRepositoryRanges.cursorSha,
+          baseSha: releaseRepositoryRanges.baseSha,
+          headSha: releaseRepositoryRanges.headSha,
+        })
+        .from(releaseRepositoryRanges)
+        .innerJoin(
+          repositories,
+          eq(repositories.id, releaseRepositoryRanges.repositoryId),
+        )
+        .where(eq(releaseRepositoryRanges.releaseId, releaseId))
+        .orderBy(asc(repositories.id));
+
+      if (
+        !releaseForVerification ||
+        releaseForVerification.status !== "draft"
+      ) {
+        throw new InvalidEditorInputError("This release is no longer a draft.");
+      }
+
+      if (
+        rangesForVerification.length === 0 ||
+        rangesForVerification.some(
+          (range) =>
+            range.repositoryProductId !== releaseForVerification.productId ||
+            range.disconnectedAt !== null ||
+            range.currentBranch !== range.branch ||
+            range.changelogCursorSha !== range.cursorSha,
+        )
+      ) {
+        throw new StaleDraftError();
+      }
+
+      await Promise.all(
+        rangesForVerification.map(verifyPublishRangeOnGitHub),
+      );
+
       await db.transaction(async (transaction) => {
         const [release] = await transaction
           .select({
             id: releases.id,
-            repositoryId: releases.repositoryId,
+            productId: releases.productId,
             status: releases.status,
-            baseSha: releases.baseSha,
-            headSha: releases.headSha,
           })
           .from(releases)
           .where(eq(releases.id, releaseId))
@@ -361,19 +454,52 @@ export async function updateReleaseAction(
           throw new InvalidEditorInputError("This release is no longer a draft.");
         }
 
-        const [repository] = await transaction
+        const ranges: PublishRange[] = await transaction
           .select({
-            id: repositories.id,
+            repositoryId: repositories.id,
+            repositoryProductId: repositories.productId,
+            owner: repositories.owner,
+            name: repositories.name,
+            installationId: repositories.installationId,
+            currentBranch: repositories.defaultBranch,
             changelogCursorSha: repositories.changelogCursorSha,
+            disconnectedAt: repositories.disconnectedAt,
+            branch: releaseRepositoryRanges.branch,
+            cursorSha: releaseRepositoryRanges.cursorSha,
+            baseSha: releaseRepositoryRanges.baseSha,
+            headSha: releaseRepositoryRanges.headSha,
           })
-          .from(repositories)
-          .where(eq(repositories.id, release.repositoryId))
-          .for("update")
-          .limit(1);
+          .from(releaseRepositoryRanges)
+          .innerJoin(
+            repositories,
+            eq(repositories.id, releaseRepositoryRanges.repositoryId),
+          )
+          .where(eq(releaseRepositoryRanges.releaseId, release.id))
+          .orderBy(asc(repositories.id))
+          .for("update");
 
         if (
-          !repository ||
-          repository.changelogCursorSha !== release.baseSha
+          ranges.length === 0 ||
+          ranges.length !== rangesForVerification.length ||
+          ranges.some(
+            (range) =>
+              range.repositoryProductId !== release.productId ||
+              range.disconnectedAt !== null ||
+              range.currentBranch !== range.branch ||
+              range.changelogCursorSha !== range.cursorSha ||
+              !rangesForVerification.some(
+                (verifiedRange) =>
+                  verifiedRange.repositoryId === range.repositoryId &&
+                  verifiedRange.owner === range.owner &&
+                  verifiedRange.name === range.name &&
+                  verifiedRange.installationId === range.installationId &&
+                  verifiedRange.currentBranch === range.currentBranch &&
+                  verifiedRange.branch === range.branch &&
+                  verifiedRange.cursorSha === range.cursorSha &&
+                  verifiedRange.baseSha === range.baseSha &&
+                  verifiedRange.headSha === range.headSha,
+              ),
+          )
         ) {
           throw new StaleDraftError();
         }
@@ -389,14 +515,29 @@ export async function updateReleaseAction(
             updatedAt: publishedAt,
           })
           .where(eq(releases.id, releaseId));
-        await transaction
-          .update(repositories)
-          .set({
-            changelogCursorSha: release.headSha,
-            changelogCursorLabel: `Published ${version} at ${release.headSha.slice(0, 7)}`,
-            updatedAt: publishedAt,
-          })
-          .where(eq(repositories.id, repository.id));
+
+        for (const range of ranges) {
+          const [advancedRepository] = await transaction
+            .update(repositories)
+            .set({
+              changelogCursorSha: range.headSha,
+              changelogCursorLabel: `Published ${version} at ${range.headSha.slice(0, 7)}`,
+              updatedAt: publishedAt,
+            })
+            .where(
+              and(
+                eq(repositories.id, range.repositoryId),
+                eq(repositories.changelogCursorSha, range.cursorSha),
+              ),
+            )
+            .returning({ id: repositories.id });
+
+          if (!advancedRepository) {
+            throw new StaleDraftError();
+          }
+        }
+
+        releaseRepositoryIds = ranges.map((range) => range.repositoryId);
       });
     }
   } catch (error) {
@@ -404,7 +545,9 @@ export async function updateReleaseAction(
       status: "error",
       message:
         error instanceof StaleDraftError
-          ? "This draft starts before the repository's current release cursor. Your edits were saved, but the draft cannot be published. Generate a fresh draft from the current cursor."
+          ? "This draft no longer matches one of its repository cursors or tracked branch histories. Your edits were saved, but the draft cannot be published. Generate a fresh draft from the current cursors."
+          : error instanceof PublishGitHubUnavailableError
+            ? "Your edits were saved, but Bump could not verify every tracked branch on GitHub. Try publishing again when GitHub is available."
           : error instanceof InvalidEditorInputError
             ? error.message
             : "The release could not be saved. Try again.",
@@ -417,14 +560,12 @@ export async function updateReleaseAction(
   revalidatePath("/admin/new");
   revalidatePath(`/admin/releases/${releaseId}`);
 
-  if (releaseRepository) {
-    revalidatePath(`/admin/repositories/${releaseRepository.id}`);
+  for (const repositoryId of releaseRepositoryIds) {
+    revalidatePath(`/admin/repositories/${repositoryId}`);
   }
 
-  if (intent === "publish" && releaseRepository) {
-    redirect(
-      `${publicReleasePath(releaseRepository.owner, releaseRepository.name, version)}?published=1`,
-    );
+  if (intent === "publish") {
+    redirect(`${publicReleasePath(version)}?published=1`);
   }
 
   redirect(`/admin/releases/${releaseId}?saved=1`);

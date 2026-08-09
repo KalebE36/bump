@@ -1,4 +1,4 @@
-import { asc } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import {
   ChevronRight,
   CircleAlert,
@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { DocumentNavigationLink } from "@/components/document-navigation-link";
 import { requireAdminSession } from "@/lib/auth";
+import { getDefaultProduct } from "@/lib/products";
 import { cn } from "@/lib/utils";
 import { AdminShell } from "./_components/admin-shell";
 
@@ -47,6 +48,7 @@ function firstValue(value: string | string[] | undefined) {
 
 export default async function AdminPage({ searchParams }: AdminPageProps) {
   await requireAdminSession();
+  const product = await getDefaultProduct();
   const [connectedRepositories, resolvedSearchParams] = await Promise.all([
     getDb()
       .select({
@@ -58,6 +60,12 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
         createdAt: repositories.createdAt,
       })
       .from(repositories)
+      .where(
+        and(
+          eq(repositories.productId, product.id),
+          isNull(repositories.disconnectedAt),
+        ),
+      )
       .orderBy(asc(repositories.createdAt)),
     searchParams,
   ]);
@@ -97,8 +105,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
             aria-hidden="true"
           />
           <p>
-            <span className="font-medium">{deleted}</span> was removed from
-            Bump.
+            <span className="font-medium">{deleted}</span> was disconnected.
           </p>
         </div>
       ) : null}
@@ -122,8 +129,8 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
             No repository connected
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-            Install the Bump GitHub App and choose the repository you want to
-            turn into a changelog.
+            Install the Bump GitHub App and choose a code repository that
+            contributes to this product.
           </p>
           <DocumentNavigationLink
             href="/admin/github/install"

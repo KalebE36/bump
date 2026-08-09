@@ -25,7 +25,7 @@ export async function GET() {
 
       return `
     <item>
-      <guid isPermaLink="true">${escapeXml(link)}</guid>
+      <guid isPermaLink="false">${escapeXml(release.id)}</guid>
       <title>${escapeXml(`${release.version}: ${release.title}`)}</title>
       <description>${escapeXml(release.description)}</description>
       <link>${escapeXml(link)}</link>

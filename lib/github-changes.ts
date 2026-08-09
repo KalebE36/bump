@@ -138,6 +138,7 @@ export type RepositoryChangeSummary = {
   };
   baseSha: string;
   headSha: string;
+  generationHeadSha: string;
   mergeBaseSha: string;
   status: GitHubComparisonStatus;
   aheadBy: number;
@@ -147,6 +148,22 @@ export type RepositoryChangeSummary = {
   changedFileCount: number;
   comparisonFilesComplete: boolean;
   url: string;
+};
+
+export type RepositoryCommitSummary = Omit<
+  RepositoryChangeSummary,
+  "pullRequestCount"
+> & {
+  /** Exact PR association is intentionally deferred to a selected repository. */
+  pullRequestCount: null;
+  rangeCommits: RepositoryRangeCommit[];
+};
+
+export type RepositoryRangeCommit = {
+  sha: string;
+  shortSha: string;
+  subject: string;
+  committedAt: string | null;
 };
 
 export type ReleaseGenerationSourceEvidence = {
@@ -199,6 +216,19 @@ const DEFAULT_LIMITS: GitHubChangeCollectionLimits = {
 const COMPARE_PAGE_SIZE = 100;
 const GITHUB_COMPARISON_FILE_LIMIT = 300;
 const GITHUB_PULL_REQUEST_FILE_LIMIT = 3_000;
+export const MAX_RELEASE_GENERATION_COMMITS = 250;
+
+export class GitHubChangeRangeTooLargeError extends Error {
+  readonly commitCount: number;
+
+  constructor(commitCount: number) {
+    super(
+      `This range has ${commitCount} commits; the supported maximum is ${MAX_RELEASE_GENERATION_COMMITS}`,
+    );
+    this.name = "GitHubChangeRangeTooLargeError";
+    this.commitCount = commitCount;
+  }
+}
 
 async function getInstallationOctokit(installationId: number) {
   return (await getGitHubApp().getInstallationOctokit(
@@ -396,12 +426,14 @@ async function collectComparisonPages({
   repo,
   baseSha,
   headSha,
+  maximumCommits,
 }: {
   octokit: InstallationOctokit;
   owner: string;
   repo: string;
   baseSha: string;
   headSha: string;
+  maximumCommits?: number;
 }) {
   const request = {
     owner,
@@ -413,6 +445,14 @@ async function collectComparisonPages({
     ...request,
     page: 1,
   });
+
+  if (
+    maximumCommits !== undefined &&
+    firstPage.data.total_commits > maximumCommits
+  ) {
+    throw new GitHubChangeRangeTooLargeError(firstPage.data.total_commits);
+  }
+
   const pageCount = Math.ceil(
     firstPage.data.total_commits / COMPARE_PAGE_SIZE,
   );
@@ -440,6 +480,107 @@ async function collectComparisonPages({
   }
 
   return { response: firstPage.data, commits };
+}
+
+async function collectComparisonSummary({
+  octokit,
+  owner,
+  repo,
+  baseSha,
+  headSha,
+  includeRangeCommits,
+}: {
+  octokit: InstallationOctokit;
+  owner: string;
+  repo: string;
+  baseSha: string;
+  headSha: string;
+  includeRangeCommits: boolean;
+}) {
+  const request = {
+    owner,
+    repo,
+    basehead: `${baseSha}...${headSha}`,
+    per_page: COMPARE_PAGE_SIZE,
+  } as const;
+  const firstPage = await octokit.rest.repos.compareCommitsWithBasehead({
+    ...request,
+    page: 1,
+  });
+
+  if (!includeRangeCommits) {
+    let generationHeadSha = headSha;
+
+    if (firstPage.data.total_commits > MAX_RELEASE_GENERATION_COMMITS) {
+      const checkpointPageNumber = Math.ceil(
+        MAX_RELEASE_GENERATION_COMMITS / COMPARE_PAGE_SIZE,
+      );
+      const checkpointPage =
+        checkpointPageNumber === 1
+          ? firstPage
+          : await octokit.rest.repos.compareCommitsWithBasehead({
+              ...request,
+              page: checkpointPageNumber,
+            });
+      const checkpointIndex =
+        (MAX_RELEASE_GENERATION_COMMITS - 1) % COMPARE_PAGE_SIZE;
+      const checkpointCommit = checkpointPage.data.commits[checkpointIndex];
+
+      if (!checkpointCommit) {
+        throw new Error(
+          `GitHub did not return commit ${MAX_RELEASE_GENERATION_COMMITS} for ${owner}/${repo}`,
+        );
+      }
+
+      generationHeadSha = checkpointCommit.sha;
+    }
+
+    return {
+      response: firstPage.data,
+      commitCount: firstPage.data.total_commits,
+      generationHeadSha,
+      commits: [] as GitHubComparisonCommit[],
+    };
+  }
+
+  const selectableCommitCount = Math.min(
+    firstPage.data.total_commits,
+    MAX_RELEASE_GENERATION_COMMITS,
+  );
+  const selectablePageCount = Math.ceil(
+    selectableCommitCount / COMPARE_PAGE_SIZE,
+  );
+  const remainingPages = await mapWithConcurrency(
+    Array.from(
+      { length: Math.max(0, selectablePageCount - 1) },
+      (_, index) => index + 2,
+    ),
+    3,
+    async (page) =>
+      octokit.rest.repos.compareCommitsWithBasehead({ ...request, page }),
+  );
+  const commits = [
+    ...firstPage.data.commits,
+    ...remainingPages.flatMap((page) => page.data.commits),
+  ].slice(0, selectableCommitCount);
+
+  if (commits.length !== selectableCommitCount) {
+    throw new Error(
+      `GitHub returned ${commits.length} of ${selectableCommitCount} selectable commits for ${owner}/${repo}`,
+    );
+  }
+
+  const generationHeadSha =
+    firstPage.data.total_commits > MAX_RELEASE_GENERATION_COMMITS
+      ? commits.at(-1)!.sha
+      : headSha;
+
+  return {
+    response: firstPage.data,
+    commitCount: firstPage.data.total_commits,
+    generationHeadSha,
+    commits,
+  };
 }
 
 async function collectPullRequestAssociations({
@@ -517,7 +658,13 @@ async function collectComparisonCore({
     repo,
     baseSha,
     headSha,
+    maximumCommits: MAX_RELEASE_GENERATION_COMMITS,
   });
+
+  if (comparison.commits.length > MAX_RELEASE_GENERATION_COMMITS) {
+    throw new GitHubChangeRangeTooLargeError(comparison.commits.length);
+  }
+
   const pullRequests = await collectPullRequestAssociations({
     octokit,
     owner,
@@ -598,6 +745,10 @@ export async function getRepositoryChangeSummary({
     repository: { installationId, owner, name: repo, branch },
     baseSha,
     headSha,
+    generationHeadSha:
+      comparison.commits.length > MAX_RELEASE_GENERATION_COMMITS
+        ? comparison.commits[MAX_RELEASE_GENERATION_COMMITS - 1].sha
+        : headSha,
     mergeBaseSha: comparison.response.merge_base_commit.sha,
     status: comparison.response.status,
     aheadBy: comparison.response.ahead_by,
@@ -608,6 +759,70 @@ export async function getRepositoryChangeSummary({
     comparisonFilesComplete:
       changedFileCount < GITHUB_COMPARISON_FILE_LIMIT,
     url: comparison.response.html_url,
+  };
+}
+
+export async function getRepositoryCommitSummary({
+  installationId,
+  owner,
+  repo,
+  branch,
+  baseSha,
+  includeRangeCommits = false,
+}: {
+  installationId: number;
+  owner: string;
+  repo: string;
+  branch: string;
+  baseSha: string;
+  includeRangeCommits?: boolean;
+}): Promise<RepositoryCommitSummary> {
+  validateRepositoryInput({ installationId, owner, repo, branch, baseSha });
+  const octokit = await getInstallationOctokit(installationId);
+  const branchResponse = await octokit.rest.repos.getBranch({
+    owner,
+    repo,
+    branch,
+  });
+  const headSha = branchResponse.data.commit.sha;
+  assertSha(headSha, "headSha");
+  const comparison = await collectComparisonSummary({
+    octokit,
+    owner,
+    repo,
+    baseSha,
+    headSha,
+    includeRangeCommits,
+  });
+  const changedFileCount = comparison.response.files?.length ?? 0;
+
+  return {
+    repository: { installationId, owner, name: repo, branch },
+    baseSha,
+    headSha,
+    generationHeadSha: comparison.generationHeadSha,
+    mergeBaseSha: comparison.response.merge_base_commit.sha,
+    status: comparison.response.status,
+    aheadBy: comparison.response.ahead_by,
+    behindBy: comparison.response.behind_by,
+    commitCount: comparison.commitCount,
+    pullRequestCount: null,
+    changedFileCount,
+    comparisonFilesComplete:
+      changedFileCount < GITHUB_COMPARISON_FILE_LIMIT,
+    url: comparison.response.html_url,
+    rangeCommits: comparison.commits.map((commit) => {
+      const message = cleanText(commit.commit.message);
+      const subject = message.split("\n", 1)[0].slice(0, 160);
+
+      return {
+        sha: commit.sha,
+        shortSha: commit.sha.slice(0, 7),
+        subject: subject || commit.sha.slice(0, 7),
+        committedAt:
+          commit.commit.committer?.date ?? commit.commit.author?.date ?? null,
+      };
+    }),
   };
 }
 

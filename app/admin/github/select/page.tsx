@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { ExternalLink, GitFork, LockKeyhole, Plus } from "lucide-react";
 import { getDb } from "@/db";
 import { repositories as repositoryTable } from "@/db/schema";
@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { requireAdminSession } from "@/lib/auth";
 import { getInstallationRepositories } from "@/lib/github";
+import { getDefaultProduct } from "@/lib/products";
 import { cn } from "@/lib/utils";
 import { connectRepositoryAction } from "../actions";
 
@@ -76,10 +77,17 @@ export default async function RepositorySelectionPage({
   }
 
   const { installation, repositories } = installationData;
+  const product = await getDefaultProduct();
   const connectedRepositories = await getDb()
     .select({ providerRepositoryId: repositoryTable.providerRepositoryId })
     .from(repositoryTable)
-    .where(eq(repositoryTable.provider, "github"));
+    .where(
+      and(
+        eq(repositoryTable.provider, "github"),
+        eq(repositoryTable.productId, product.id),
+        isNull(repositoryTable.disconnectedAt),
+      ),
+    );
   const connectedRepositoryIds = new Set(
     connectedRepositories.flatMap((repository) =>
       repository.providerRepositoryId

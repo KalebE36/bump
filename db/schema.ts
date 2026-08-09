@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -46,10 +47,25 @@ const updatedAt = () =>
     .$onUpdate(() => new Date())
     .notNull();
 
+export const products = pgTable(
+  "products",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [uniqueIndex("products_slug_unique").on(table.slug)],
+);
+
 export const repositories = pgTable(
   "repositories",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "restrict" }),
     provider: text("provider").notNull(),
     owner: text("owner").notNull(),
     name: text("name").notNull(),
@@ -58,10 +74,12 @@ export const repositories = pgTable(
     installationId: text("installation_id"),
     changelogCursorSha: text("changelog_cursor_sha").notNull(),
     changelogCursorLabel: text("changelog_cursor_label"),
+    disconnectedAt: timestamp("disconnected_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
+    index("repositories_product_id_idx").on(table.productId),
     uniqueIndex("repositories_provider_owner_name_unique").on(
       table.provider,
       table.owner,
@@ -78,13 +96,11 @@ export const releases = pgTable(
   "releases",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    repositoryId: uuid("repository_id")
+    productId: uuid("product_id")
       .notNull()
-      .references(() => repositories.id, { onDelete: "restrict" }),
+      .references(() => products.id, { onDelete: "restrict" }),
     version: text("version"),
     status: text("status").$type<ReleaseStatus>().notNull(),
-    baseSha: text("base_sha").notNull(),
-    headSha: text("head_sha").notNull(),
     title: text("title"),
     summary: text("summary"),
     releaseDate: date("release_date"),
@@ -103,13 +119,10 @@ export const releases = pgTable(
       "releases_status_check",
       sql`${table.status} in ('draft', 'published')`,
     ),
-    index("releases_repository_id_idx").on(table.repositoryId),
-    index("releases_repository_status_idx").on(
-      table.repositoryId,
-      table.status,
-    ),
-    index("releases_repository_created_at_idx").on(
-      table.repositoryId,
+    index("releases_product_id_idx").on(table.productId),
+    index("releases_product_status_idx").on(table.productId, table.status),
+    index("releases_product_created_at_idx").on(
+      table.productId,
       table.createdAt,
     ),
     index("releases_status_published_at_id_idx").on(
@@ -117,8 +130,69 @@ export const releases = pgTable(
       table.publishedAt,
       table.id,
     ),
-    uniqueIndex("releases_repository_version_unique").on(
+    uniqueIndex("releases_product_version_unique").on(
+      table.productId,
+      table.version,
+    ),
+  ],
+);
+
+export const releaseRepositoryRanges = pgTable(
+  "release_repository_ranges",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    releaseId: uuid("release_id")
+      .notNull()
+      .references(() => releases.id, { onDelete: "cascade" }),
+    repositoryId: uuid("repository_id")
+      .notNull()
+      .references(() => repositories.id, { onDelete: "restrict" }),
+    branch: text("branch").notNull(),
+    baseSha: text("base_sha").notNull(),
+    cursorSha: text("cursor_sha").notNull(),
+    headSha: text("head_sha").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("release_repository_ranges_release_id_idx").on(table.releaseId),
+    index("release_repository_ranges_repository_id_idx").on(
       table.repositoryId,
+    ),
+    uniqueIndex("release_repository_ranges_release_repository_unique").on(
+      table.releaseId,
+      table.repositoryId,
+    ),
+  ],
+);
+
+export const releaseRepositoryVersionAliases = pgTable(
+  "release_repository_version_aliases",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    productId: uuid("product_id").notNull(),
+    releaseId: uuid("release_id").notNull(),
+    owner: text("owner").notNull(),
+    repository: text("repository").notNull(),
+    version: text("version").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: "release_version_aliases_product_id_products_id_fk",
+      columns: [table.productId],
+      foreignColumns: [products.id],
+    }).onDelete("restrict"),
+    foreignKey({
+      name: "release_version_aliases_release_id_releases_id_fk",
+      columns: [table.releaseId],
+      foreignColumns: [releases.id],
+    }).onDelete("cascade"),
+    index("release_version_aliases_product_id_idx").on(table.productId),
+    index("release_version_aliases_release_id_idx").on(table.releaseId),
+    uniqueIndex("release_version_aliases_lookup_unique").on(
+      table.productId,
+      table.owner,
+      table.repository,
       table.version,
     ),
   ],
@@ -131,6 +205,7 @@ export const releaseSources = pgTable(
     releaseId: uuid("release_id")
       .notNull()
       .references(() => releases.id, { onDelete: "cascade" }),
+    releaseRepositoryRangeId: uuid("release_repository_range_id").notNull(),
     kind: text("kind").$type<ReleaseSourceKind>().notNull(),
     externalId: text("external_id").notNull(),
     number: integer("number"),
@@ -146,6 +221,11 @@ export const releaseSources = pgTable(
     createdAt: createdAt(),
   },
   (table) => [
+    foreignKey({
+      name: "release_sources_range_id_ranges_id_fk",
+      columns: [table.releaseRepositoryRangeId],
+      foreignColumns: [releaseRepositoryRanges.id],
+    }).onDelete("cascade"),
     check(
       "release_sources_kind_check",
       sql`${table.kind} in ('pull_request', 'commit')`,
@@ -159,8 +239,8 @@ export const releaseSources = pgTable(
       table.releaseId,
       table.disposition,
     ),
-    uniqueIndex("release_sources_release_kind_external_id_unique").on(
-      table.releaseId,
+    uniqueIndex("release_sources_range_kind_external_id_unique").on(
+      table.releaseRepositoryRangeId,
       table.kind,
       table.externalId,
     ),
@@ -214,18 +294,62 @@ export const releaseItemSources = pgTable(
   ],
 );
 
-export const repositoriesRelations = relations(repositories, ({ many }) => ({
+export const productsRelations = relations(products, ({ many }) => ({
+  repositories: many(repositories),
   releases: many(releases),
+  releaseVersionAliases: many(releaseRepositoryVersionAliases),
 }));
 
-export const releasesRelations = relations(releases, ({ one, many }) => ({
-  repository: one(repositories, {
-    fields: [releases.repositoryId],
-    references: [repositories.id],
+export const repositoriesRelations = relations(
+  repositories,
+  ({ one, many }) => ({
+    product: one(products, {
+      fields: [repositories.productId],
+      references: [products.id],
+    }),
+    releaseRanges: many(releaseRepositoryRanges),
   }),
+);
+
+export const releasesRelations = relations(releases, ({ one, many }) => ({
+  product: one(products, {
+    fields: [releases.productId],
+    references: [products.id],
+  }),
+  repositoryVersionAliases: many(releaseRepositoryVersionAliases),
+  repositoryRanges: many(releaseRepositoryRanges),
   sources: many(releaseSources),
   items: many(releaseItems),
 }));
+
+export const releaseRepositoryRangesRelations = relations(
+  releaseRepositoryRanges,
+  ({ one, many }) => ({
+    release: one(releases, {
+      fields: [releaseRepositoryRanges.releaseId],
+      references: [releases.id],
+    }),
+    repository: one(repositories, {
+      fields: [releaseRepositoryRanges.repositoryId],
+      references: [repositories.id],
+    }),
+    sources: many(releaseSources),
+  }),
+);
+
+export const releaseRepositoryVersionAliasesRelations = relations(
+  releaseRepositoryVersionAliases,
+  ({ one }) => ({
+    product: one(products, {
+      fields: [releaseRepositoryVersionAliases.productId],
+      references: [products.id],
+    }),
+    release: one(releases, {
+      fields: [releaseRepositoryVersionAliases.releaseId],
+      references: [releases.id],
+    }),
+  }),
+);
 
 export const releaseSourcesRelations = relations(
   releaseSources,
@@ -233,6 +357,10 @@ export const releaseSourcesRelations = relations(
     release: one(releases, {
       fields: [releaseSources.releaseId],
       references: [releases.id],
+    }),
+    repositoryRange: one(releaseRepositoryRanges, {
+      fields: [releaseSources.releaseRepositoryRangeId],
+      references: [releaseRepositoryRanges.id],
     }),
     itemLinks: many(releaseItemSources),
   }),
@@ -263,10 +391,20 @@ export const releaseItemSourcesRelations = relations(
   }),
 );
 
+export type Product = typeof products.$inferSelect;
+export type NewProduct = typeof products.$inferInsert;
 export type Repository = typeof repositories.$inferSelect;
 export type NewRepository = typeof repositories.$inferInsert;
 export type Release = typeof releases.$inferSelect;
 export type NewRelease = typeof releases.$inferInsert;
+export type ReleaseRepositoryRange =
+  typeof releaseRepositoryRanges.$inferSelect;
+export type NewReleaseRepositoryRange =
+  typeof releaseRepositoryRanges.$inferInsert;
+export type ReleaseRepositoryVersionAlias =
+  typeof releaseRepositoryVersionAliases.$inferSelect;
+export type NewReleaseRepositoryVersionAlias =
+  typeof releaseRepositoryVersionAliases.$inferInsert;
 export type ReleaseSource = typeof releaseSources.$inferSelect;
 export type NewReleaseSource = typeof releaseSources.$inferInsert;
 export type ReleaseItem = typeof releaseItems.$inferSelect;

@@ -103,8 +103,8 @@ export function ChangelogRelease({
       </div>
 
       <div>
-        <header className="max-w-3xl">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-3">
+        <header>
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
             <Title className="text-2xl font-semibold tracking-tight sm:text-3xl">
               {release.title}
             </Title>
@@ -112,7 +112,7 @@ export function ChangelogRelease({
               <Link
                 href={release.href ?? `/${encodeURIComponent(release.version)}`}
                 aria-label={`Read more about ${release.version}: ${release.title}`}
-                className="group inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+                className="group ml-auto inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
                 Read more
                 <ArrowUpRight
@@ -122,7 +122,7 @@ export function ChangelogRelease({
               </Link>
             ) : null}
           </div>
-          <p className="mt-3 text-base leading-7 text-muted-foreground">
+          <p className="mt-3 max-w-3xl text-base leading-7 text-muted-foreground">
             {release.description}
           </p>
         </header>

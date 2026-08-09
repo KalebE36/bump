@@ -1,27 +1,32 @@
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
 import {
   CircleAlert,
-  CircleCheck,
-  GitBranch,
-  GitCommitHorizontal,
   GitFork,
-  GitPullRequest,
 } from "lucide-react";
 import Link from "next/link";
 import { DocumentNavigationLink } from "@/components/document-navigation-link";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { getDb } from "@/db";
-import { releases, repositories, type Repository } from "@/db/schema";
+import {
+  releaseRepositoryRanges,
+  releases,
+  repositories,
+  type Repository,
+} from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
 import {
-  getRepositoryChangeSummary,
-  type RepositoryChangeSummary,
+  getRepositoryCommitSummary,
+  type RepositoryRangeCommit,
+  type RepositoryCommitSummary,
 } from "@/lib/github-changes";
+import { getDefaultProduct } from "@/lib/products";
 import { cn } from "@/lib/utils";
 import { AdminShell } from "../_components/admin-shell";
-import { generateReleaseAction } from "./actions";
-import { GenerateReleaseButton } from "./generate-release-button";
+import {
+  ReleaseRangeForm,
+  type ReleaseRangeFormRepository,
+} from "./release-range-form";
 
 type NewReleasePageProps = {
   searchParams: Promise<{
@@ -32,27 +37,41 @@ type NewReleasePageProps = {
 
 type RepositoryBacklog = {
   repository: Repository;
-  summary: RepositoryChangeSummary | null;
+  summary: RepositoryCommitSummary | null;
+  commits: RepositoryRangeCommit[];
   error: "github_unavailable" | "history_diverged" | null;
 };
 
 const generationErrors: Record<string, string> = {
+  invalid_selection: "Select at least one repository with changes.",
   invalid_repository: "Choose a connected repository.",
+  invalid_range:
+    "That commit range is not a valid forward segment of the tracked branch.",
+  skip_not_acknowledged:
+    "Confirm that publishing this custom start will skip earlier pending commits.",
   github_unavailable:
     "Bump could not read that repository. Check the GitHub App installation and try again.",
   github_compare_failed:
-    "GitHub could not compare the saved cursor with the tracked branch.",
+    "GitHub could not collect one or more selected repository ranges.",
   no_changes: "That repository is already up to date.",
   history_diverged:
-    "The tracked branch no longer continues from the saved cursor. Choose or reset the tracked branch before generating.",
+    "The tracked branch no longer continues from the saved cursor. Review that repository before generating.",
+  range_too_large:
+    "A selected range is too large. Generate the offered checkpoint, then publish before continuing.",
   cursor_changed:
-    "The release cursor changed while the draft was being generated. Review the latest repository state and try again.",
+    "A release cursor changed while the draft was being generated. Review the latest repository state and try again.",
   save_failed: "The generated draft could not be saved.",
   generation_failed: "OpenAI could not generate this release draft.",
-  openai_invalid_input: "The collected GitHub evidence was not valid for generation.",
+  openai_invalid_input:
+    "The collected GitHub evidence was not valid for generation.",
   openai_evidence_too_large:
-    "This release is too large for one generation. Publish a smaller range first.",
-  openai_model_refusal: "OpenAI declined to generate a draft from this evidence.",
+    "The combined evidence is too large for one generation. Select fewer repositories or publish a smaller checkpoint first.",
+  openai_quota_exhausted:
+    "The OpenAI key is valid, but its project has no API credits remaining. Add billing credits, then try again.",
+  openai_api_error:
+    "OpenAI could not accept the generation request. Verify the API key and model, then try again.",
+  openai_model_refusal:
+    "OpenAI declined to generate a draft from this evidence.",
   openai_incomplete_response:
     "OpenAI ran out of room before it could finish the draft. Try again.",
   openai_invalid_response:
@@ -67,32 +86,48 @@ async function getBacklog(repository: Repository): Promise<RepositoryBacklog> {
   const installationId = Number(repository.installationId);
 
   if (!Number.isSafeInteger(installationId) || installationId <= 0) {
-    return { repository, summary: null, error: "github_unavailable" };
+    return {
+      repository,
+      summary: null,
+      commits: [],
+      error: "github_unavailable",
+    };
   }
 
   try {
-    const summary = await getRepositoryChangeSummary({
+    const commitSummary = await getRepositoryCommitSummary({
       installationId,
       owner: repository.owner,
       repo: repository.name,
       branch: repository.defaultBranch,
       baseSha: repository.changelogCursorSha,
+      includeRangeCommits: true,
     });
+    const commits = commitSummary.rangeCommits;
 
     return {
       repository,
-      summary,
+      summary: commitSummary,
+      commits,
       error:
-        summary.status === "ahead" || summary.status === "identical"
+        commitSummary.status === "ahead" ||
+        commitSummary.status === "identical"
           ? null
           : "history_diverged",
     };
   } catch {
-    return { repository, summary: null, error: "github_unavailable" };
+    return {
+      repository,
+      summary: null,
+      commits: [],
+      error: "github_unavailable",
+    };
   }
 }
 
-async function mapBacklogs(repositoriesToMap: Repository[]) {
+async function mapBacklogs(
+  repositoriesToMap: Repository[],
+) {
   const results = new Array<RepositoryBacklog>(repositoriesToMap.length);
   let nextIndex = 0;
 
@@ -107,7 +142,7 @@ async function mapBacklogs(repositoriesToMap: Repository[]) {
   await Promise.all(
     Array.from(
       { length: Math.min(3, repositoriesToMap.length) },
-      async () => worker(),
+      worker,
     ),
   );
 
@@ -119,45 +154,58 @@ export default async function NewReleasePage({
 }: NewReleasePageProps) {
   await requireAdminSession();
   const db = getDb();
-  const [connectedRepositories, draftReleases, resolvedSearchParams] =
-    await Promise.all([
-      db.select().from(repositories).orderBy(asc(repositories.createdAt)),
-      db
-        .select({
-          id: releases.id,
-          repositoryId: releases.repositoryId,
-          baseSha: releases.baseSha,
-          headSha: releases.headSha,
-          title: releases.title,
-          createdAt: releases.createdAt,
-        })
-        .from(releases)
-        .where(eq(releases.status, "draft"))
-        .orderBy(desc(releases.createdAt)),
-      searchParams,
-    ]);
+  const [product, resolvedSearchParams] = await Promise.all([
+    getDefaultProduct(),
+    searchParams,
+  ]);
+  const [connectedRepositories, draftReleases] = await Promise.all([
+    db
+      .select()
+      .from(repositories)
+      .where(
+        and(
+          eq(repositories.productId, product.id),
+          isNull(repositories.disconnectedAt),
+        ),
+      )
+      .orderBy(asc(repositories.createdAt)),
+    db
+      .select({
+        id: releases.id,
+        title: releases.title,
+        createdAt: releases.createdAt,
+        repositoryCount: count(releaseRepositoryRanges.id),
+      })
+      .from(releases)
+      .leftJoin(
+        releaseRepositoryRanges,
+        eq(releaseRepositoryRanges.releaseId, releases.id),
+      )
+      .where(
+        and(
+          eq(releases.productId, product.id),
+          eq(releases.status, "draft"),
+        ),
+      )
+      .groupBy(releases.id)
+      .orderBy(desc(releases.createdAt)),
+  ]);
+  const requestedRepositoryId = firstValue(resolvedSearchParams.repository);
+  const focusedRepositoryId = connectedRepositories.some(
+    (repository) => repository.id === requestedRepositoryId,
+  )
+    ? requestedRepositoryId
+    : undefined;
   const backlogs = await mapBacklogs(connectedRepositories);
-  const latestDraftByRepository = new Map<
-    string,
-    (typeof draftReleases)[number]
-  >();
-
-  for (const draft of draftReleases) {
-    if (!latestDraftByRepository.has(draft.repositoryId)) {
-      latestDraftByRepository.set(draft.repositoryId, draft);
-    }
-  }
-
   const error = firstValue(resolvedSearchParams.error);
-  const errorRepositoryId = firstValue(resolvedSearchParams.repository);
   const errorRepository = connectedRepositories.find(
-    (repository) => repository.id === errorRepositoryId,
+    (repository) => repository.id === requestedRepositoryId,
   );
 
   return (
     <AdminShell
-      title="New changelog"
-      description="Choose a repository, review everything since its last published release, and create an evidence-linked draft."
+      title="New release"
+      description="Choose the repositories that shipped together and generate one product-level changelog draft."
     >
       {error && generationErrors[error] ? (
         <div
@@ -176,13 +224,44 @@ export default async function NewReleasePage({
         </div>
       ) : null}
 
+      {draftReleases.length > 0 ? (
+        <section className="mb-6 rounded-xl border border-border bg-muted/30 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">Existing drafts</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Continue one, or select a different repository combination
+                below.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {draftReleases.slice(0, 3).map((draft) => (
+                <Link
+                  key={draft.id}
+                  href={`/admin/releases/${draft.id}`}
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                >
+                  {draft.title ?? "Untitled draft"}
+                  <Badge variant="secondary">
+                    {draft.repositoryCount} repo
+                    {draft.repositoryCount === 1 ? "" : "s"}
+                  </Badge>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {connectedRepositories.length === 0 ? (
         <section className="rounded-xl border border-dashed border-border px-6 py-14 text-center">
           <GitFork className="mx-auto size-6 text-muted-foreground" aria-hidden="true" />
-          <h2 className="mt-4 text-base font-semibold">Connect a repository first</h2>
+          <h2 className="mt-4 text-base font-semibold">
+            Connect a repository first
+          </h2>
           <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-            Each repository keeps its own branch, release cursor, drafts, and
-            published history.
+            Connected repositories become selectable sources for this
+            product&apos;s releases.
           </p>
           <DocumentNavigationLink
             href="/admin/github/install"
@@ -192,108 +271,36 @@ export default async function NewReleasePage({
           </DocumentNavigationLink>
         </section>
       ) : (
-        <div className="space-y-5">
-          {backlogs.map(({ repository, summary, error: backlogError }) => {
-            const latestDraft = latestDraftByRepository.get(repository.id);
-            const isUpToDate = summary?.status === "identical";
-            const canGenerate = summary?.status === "ahead";
-            const matchingDraft =
-              latestDraft &&
-              summary &&
-              latestDraft.baseSha === summary.baseSha &&
-              latestDraft.headSha === summary.headSha
-                ? latestDraft
-                : null;
-            const generateAction = generateReleaseAction.bind(
-              null,
-              repository.id,
-            );
-
-            return (
-              <section
-                key={repository.id}
-                className="rounded-xl border border-border p-5 sm:p-6"
-              >
-                <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Link
-                        href={`/admin/repositories/${repository.id}`}
-                        className="truncate font-semibold hover:underline"
-                      >
-                        {repository.owner}/{repository.name}
-                      </Link>
-                      {isUpToDate ? (
-                        <Badge variant="secondary">
-                          <CircleCheck data-icon="inline-start" />
-                          Up to date
-                        </Badge>
-                      ) : null}
-                      {backlogError ? (
-                        <Badge variant="destructive">Needs attention</Badge>
-                      ) : null}
-                    </div>
-                    <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                      <span className="inline-flex items-center gap-1.5">
-                        <GitBranch className="size-4" aria-hidden="true" />
-                        {repository.defaultBranch}
-                      </span>
-                      <span className="font-mono text-xs">
-                        from {repository.changelogCursorSha.slice(0, 7)}
-                      </span>
-                    </p>
-                    {summary ? (
-                      <div className="mt-4 flex flex-wrap gap-3">
-                        <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
-                          <GitPullRequest className="size-4" aria-hidden="true" />
-                          {summary.pullRequestCount} pull request
-                          {summary.pullRequestCount === 1 ? "" : "s"}
-                        </span>
-                        <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
-                          <GitCommitHorizontal className="size-4" aria-hidden="true" />
-                          {summary.commitCount} commit
-                          {summary.commitCount === 1 ? "" : "s"}
-                        </span>
-                      </div>
-                    ) : (
-                      <p className="mt-4 text-sm text-destructive">
-                        GitHub counts are currently unavailable.
-                      </p>
-                    )}
-                    {backlogError === "history_diverged" && summary ? (
-                      <p className="mt-3 text-sm text-destructive">
-                        The saved cursor and branch history have diverged
-                        ({summary.behindBy} commits behind the cursor).
-                      </p>
-                    ) : null}
-                  </div>
-
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {matchingDraft ? (
-                      <Link
-                        href={`/admin/releases/${matchingDraft.id}`}
-                        className={buttonVariants({ variant: "outline" })}
-                      >
-                        Continue current draft
-                      </Link>
-                    ) : null}
-                    {canGenerate && !matchingDraft ? (
-                      <GenerateReleaseButton action={generateAction} />
-                    ) : null}
-                    {!canGenerate && !matchingDraft ? (
-                      <Link
-                        href={`/admin/repositories/${repository.id}`}
-                        className={buttonVariants({ variant: "outline" })}
-                      >
-                        {isUpToDate ? "View repository" : "Review connection"}
-                      </Link>
-                    ) : null}
-                  </div>
-                </div>
-              </section>
-            );
-          })}
-        </div>
+        <ReleaseRangeForm
+          key={backlogs
+            .map(
+              ({ repository, summary }) =>
+                `${repository.id}:${repository.changelogCursorSha}:${summary?.headSha ?? "unavailable"}`,
+            )
+            .join("|")}
+          repositories={backlogs.map(
+            ({ repository, summary, commits, error: backlogError }) =>
+              ({
+                id: repository.id,
+                fullName: `${repository.owner}/${repository.name}`,
+                branch: repository.defaultBranch,
+                cursorSha: repository.changelogCursorSha,
+                cursorLabel: repository.changelogCursorLabel,
+                focused: focusedRepositoryId === repository.id,
+                error: backlogError,
+                summary: summary
+                  ? {
+                      status: summary.status,
+                      headSha: summary.headSha,
+                      generationHeadSha: summary.generationHeadSha,
+                      commitCount: summary.commitCount,
+                      behindBy: summary.behindBy,
+                    }
+                  : null,
+                commits,
+              }) satisfies ReleaseRangeFormRepository,
+          )}
+        />
       )}
     </AdminShell>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { deleteRepositoryAction } from "../actions";
 
@@ -21,7 +21,7 @@ export function DeleteRepositoryButton({
       onSubmit={(event) => {
         if (
           !window.confirm(
-            `Remove ${repositoryName} from Bump? Its releases and generated notes will also be permanently deleted. The GitHub repository will not be changed.`,
+            `Disconnect ${repositoryName} from future Bump releases? Existing release notes and the GitHub repository will not be changed.`,
           )
         ) {
           event.preventDefault();
@@ -29,8 +29,8 @@ export function DeleteRepositoryButton({
       }}
     >
       <Button type="submit" variant="destructive">
-        <Trash2 data-icon="inline-start" />
-        Remove repository
+        <Unplug data-icon="inline-start" />
+        Disconnect repository
       </Button>
     </form>
   );

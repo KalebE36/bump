@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
-import { releases, repositories } from "@/db/schema";
+import { repositories } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
 import { getGitHubApp } from "@/lib/github";
 
@@ -43,12 +43,13 @@ export async function updateTrackedBranchAction(
       owner: repositories.owner,
       name: repositories.name,
       installationId: repositories.installationId,
+      disconnectedAt: repositories.disconnectedAt,
     })
     .from(repositories)
     .where(eq(repositories.id, repositoryId))
     .limit(1);
 
-  if (!repository) {
+  if (!repository || repository.disconnectedAt) {
     redirect("/admin");
   }
 
@@ -110,19 +111,16 @@ export async function deleteRepositoryAction(repositoryId: string) {
   }
 
   try {
-    await db.transaction(async (transaction) => {
-      await transaction
-        .delete(releases)
-        .where(eq(releases.repositoryId, repositoryId));
-      await transaction
-        .delete(repositories)
-        .where(eq(repositories.id, repositoryId));
-    });
+    await db
+      .update(repositories)
+      .set({ disconnectedAt: new Date(), updatedAt: new Date() })
+      .where(eq(repositories.id, repositoryId));
   } catch {
     redirect(repositoryUrl(repositoryId, { error: "delete_failed" }));
   }
 
   revalidatePath("/admin");
+  revalidatePath("/admin/new");
   redirect(
     `/admin?deleted=${encodeURIComponent(`${repository.owner}/${repository.name}`)}`,
   );

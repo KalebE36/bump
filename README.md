@@ -1,6 +1,22 @@
 # Bump
 
-Self-hosted changelog generator built with Next.js, PostgreSQL, and Drizzle ORM.
+Self-hosted product changelog generator built with Next.js, PostgreSQL, and
+Drizzle ORM. A Bump installation has one default product whose releases can
+combine evidence from any selected set of connected repositories.
+
+## Release model
+
+- Connected repositories are code sources for one product changelog.
+- Repositories with pending changes are selected by default when creating a
+  release, and can be individually included or excluded. Each repository
+  defaults to changes after its saved cursor through the current generation
+  checkpoint; both exact commit boundaries can be adjusted before generation.
+- A generated draft stores an immutable base/head range for every selected
+  repository and keeps generated release items linked to their GitHub evidence.
+- Publishing advances only the included repository cursors. Changes that land
+  after generation remain available for the next release.
+- Disconnecting a repository removes it from future drafts without deleting
+  product release history.
 
 ## Run with Docker Compose
 
@@ -79,5 +95,6 @@ docker compose --profile tools run --rm tools pnpm db:generate
 docker compose --profile tools run --rm tools pnpm db:migrate
 ```
 
-The initial schema contains repositories, releases, normalized release sources,
-individually editable release items, and their source links.
+The schema contains products, repositories, product releases, per-release
+repository ranges, normalized release sources, individually editable release
+items, and their source links.

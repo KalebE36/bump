@@ -1,4 +1,4 @@
-import { count, desc, eq } from "drizzle-orm";
+import { countDistinct, desc, eq } from "drizzle-orm";
 import {
   CircleAlert,
   CircleCheck,
@@ -10,7 +10,11 @@ import {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getDb } from "@/db";
-import { releases, repositories } from "@/db/schema";
+import {
+  releaseRepositoryRanges,
+  releases,
+  repositories,
+} from "@/db/schema";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { requireAdminSession } from "@/lib/auth";
@@ -19,7 +23,10 @@ import {
   type GitHubBranchOption,
 } from "@/lib/github";
 import {
+  getRepositoryCommitSummary,
   getRepositoryChangeSummary,
+  MAX_RELEASE_GENERATION_COMMITS,
+  type RepositoryCommitSummary,
   type RepositoryChangeSummary,
 } from "@/lib/github-changes";
 import { AdminShell } from "../../_components/admin-shell";
@@ -80,7 +87,7 @@ export default async function RepositoryPage({
     .where(eq(repositories.id, id))
     .limit(1);
 
-  if (!repository) {
+  if (!repository || repository.disconnectedAt) {
     notFound();
   }
 
@@ -94,18 +101,29 @@ export default async function RepositoryPage({
         createdAt: releases.createdAt,
       })
       .from(releases)
-      .where(eq(releases.repositoryId, repository.id))
+      .innerJoin(
+        releaseRepositoryRanges,
+        eq(releaseRepositoryRanges.releaseId, releases.id),
+      )
+      .where(eq(releaseRepositoryRanges.repositoryId, repository.id))
       .orderBy(desc(releases.createdAt))
       .limit(5),
     db
-      .select({ count: count() })
+      .select({ count: countDistinct(releases.id) })
       .from(releases)
-      .where(eq(releases.repositoryId, repository.id)),
+      .innerJoin(
+        releaseRepositoryRanges,
+        eq(releaseRepositoryRanges.releaseId, releases.id),
+      )
+      .where(eq(releaseRepositoryRanges.repositoryId, repository.id)),
   ]);
   const releaseCount = releaseCountResult?.count ?? 0;
   const installationId = Number(repository.installationId);
   let branches: GitHubBranchOption[] = [];
-  let backlogSummary: RepositoryChangeSummary | null = null;
+  let backlogSummary:
+    | RepositoryChangeSummary
+    | RepositoryCommitSummary
+    | null = null;
   let githubAvailable = false;
 
   if (Number.isSafeInteger(installationId) && installationId > 0) {
@@ -115,7 +133,7 @@ export default async function RepositoryPage({
         owner: repository.owner,
         name: repository.name,
       }),
-      getRepositoryChangeSummary({
+      getRepositoryCommitSummary({
         installationId,
         owner: repository.owner,
         repo: repository.name,
@@ -131,6 +149,22 @@ export default async function RepositoryPage({
 
     if (backlogResult.status === "fulfilled") {
       backlogSummary = backlogResult.value;
+
+      if (
+        backlogResult.value.commitCount <= MAX_RELEASE_GENERATION_COMMITS
+      ) {
+        try {
+          backlogSummary = await getRepositoryChangeSummary({
+            installationId,
+            owner: repository.owner,
+            repo: repository.name,
+            branch: repository.defaultBranch,
+            baseSha: repository.changelogCursorSha,
+          });
+        } catch {
+          // Preserve compare-only counts if PR association is unavailable.
+        }
+      }
     }
   }
 
@@ -298,8 +332,9 @@ export default async function RepositoryPage({
                   {backlogSummary.commitCount === 1 ? "" : "s"}
                 </span>
                 <span className="inline-flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm font-medium">
-                  {backlogSummary.pullRequestCount} pull request
-                  {backlogSummary.pullRequestCount === 1 ? "" : "s"}
+                  {backlogSummary.pullRequestCount === null
+                    ? "PR count unavailable"
+                    : `${backlogSummary.pullRequestCount} pull request${backlogSummary.pullRequestCount === 1 ? "" : "s"}`}
                 </span>
               </div>
             ) : (
@@ -368,9 +403,9 @@ export default async function RepositoryPage({
         </h2>
         <div className="mt-3 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-            Removing this repository permanently deletes its Bump releases and
-            generated notes. The repository and GitHub App installation on
-            GitHub are not changed.
+            Disconnecting stops this repository from appearing in future
+            drafts. Existing product releases and the repository on GitHub are
+            not changed.
           </p>
           <DeleteRepositoryButton
             repositoryId={repository.id}

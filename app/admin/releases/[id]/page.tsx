@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
 import {
+  ArrowLeft,
   ChevronDown,
   CircleAlert,
   ExternalLink,
@@ -18,7 +19,6 @@ import {
   repositories,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
-import { getBranding } from "@/lib/branding";
 import { getDefaultProduct } from "@/lib/products";
 import {
   generationProgressView,
@@ -87,9 +87,8 @@ export default async function AdminReleasePage({
   }>;
 }) {
   await requireAdminSession();
-  const [product, branding, { id }, resolvedSearchParams] = await Promise.all([
+  const [product, { id }, resolvedSearchParams] = await Promise.all([
     getDefaultProduct(),
-    getBranding(),
     params,
     searchParams,
   ]);
@@ -132,6 +131,16 @@ export default async function AdminReleasePage({
         }
         description={repositoryDescription}
       >
+        <div className="mb-6">
+          <Link
+            href="/admin/releases"
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            Back to releases
+          </Link>
+        </div>
+
         <GenerationProgress
           releaseId={release.id}
           initialStatus={release.status}
@@ -276,9 +285,10 @@ export default async function AdminReleasePage({
       <div className="mb-6">
         <Link
           href="/admin/releases"
-          className="text-sm text-muted-foreground hover:text-foreground"
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
         >
-          ← {branding.changelogTitle}
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          Back to releases
         </Link>
       </div>
 

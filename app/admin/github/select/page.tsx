@@ -1,16 +1,16 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { ExternalLink, GitFork, LockKeyhole, Plus } from "lucide-react";
+import { ExternalLink, GitFork, Plus } from "lucide-react";
 import { ToastFeedback } from "@/app/admin/_components/toast-feedback";
 import { getDb } from "@/db";
 import { repositories as repositoryTable } from "@/db/schema";
 import { AdminShell } from "@/app/admin/_components/admin-shell";
 import { DocumentNavigationLink } from "@/components/document-navigation-link";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { requireAdminSession } from "@/lib/auth";
 import { getInstallationRepositories } from "@/lib/github";
 import { getDefaultProduct } from "@/lib/products";
 import { cn } from "@/lib/utils";
-import { connectRepositoryAction } from "../actions";
+import { RepositorySelectionList } from "./repository-selection-list";
 
 type RepositorySelectionPageProps = {
   searchParams: Promise<{
@@ -88,12 +88,8 @@ export default async function RepositorySelectionPage({
         isNull(repositoryTable.disconnectedAt),
       ),
     );
-  const connectedRepositoryIds = new Set(
-    connectedRepositories.flatMap((repository) =>
-      repository.providerRepositoryId
-        ? [repository.providerRepositoryId]
-        : [],
-    ),
+  const connectedRepositoryIds = connectedRepositories.flatMap((repository) =>
+    repository.providerRepositoryId ? [repository.providerRepositoryId] : [],
   );
   const error = firstValue(resolvedSearchParams.error);
 
@@ -135,58 +131,11 @@ export default async function RepositorySelectionPage({
       ) : null}
 
       {repositories.length > 0 ? (
-        <ul className="divide-y divide-border">
-          {repositories.map((repository) => {
-            const isConnected = connectedRepositoryIds.has(
-              String(repository.id),
-            );
-            const connectAction = connectRepositoryAction.bind(
-              null,
-              installation.id,
-              repository.id,
-            );
-
-            return (
-              <li
-                key={repository.id}
-                className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <span className="mt-0.5 shrink-0 text-muted-foreground">
-                    {repository.isPrivate ? (
-                      <LockKeyhole className="size-4" aria-hidden="true" />
-                    ) : (
-                      <GitFork className="size-4" aria-hidden="true" />
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <a
-                      href={repository.htmlUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block truncate text-sm font-semibold hover:underline"
-                    >
-                      {repository.fullName}
-                    </a>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Default branch: {repository.defaultBranch}
-                    </p>
-                  </div>
-                </div>
-
-                {isConnected ? (
-                  <span className="text-sm font-medium text-muted-foreground">
-                    Connected
-                  </span>
-                ) : (
-                  <form action={connectAction}>
-                    <Button type="submit">Connect</Button>
-                  </form>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <RepositorySelectionList
+          installationId={installation.id}
+          repositories={repositories}
+          connectedRepositoryIds={connectedRepositoryIds}
+        />
       ) : (
         <section className="border-y border-dashed border-border bg-muted/20 px-6 py-12 text-center">
           <GitFork

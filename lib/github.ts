@@ -54,6 +54,7 @@ export type GitHubRepositoryOption = {
   defaultBranch: string;
   isPrivate: boolean;
   htmlUrl: string;
+  updatedAt: string | null;
 };
 
 export type GitHubInstallationOption = {
@@ -88,6 +89,16 @@ function installationAccountName(account: unknown) {
   return "GitHub account";
 }
 
+function repositoryUpdatedAtTimestamp(repository: GitHubRepositoryOption) {
+  if (!repository.updatedAt) {
+    return Number.NEGATIVE_INFINITY;
+  }
+
+  const timestamp = Date.parse(repository.updatedAt);
+
+  return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
+}
+
 export async function getGitHubInstallation(
   installationId: number,
 ): Promise<GitHubInstallationOption> {
@@ -113,10 +124,8 @@ export async function getInstallationRepositories(installationId: number) {
     octokit.rest.apps.listReposAccessibleToInstallation,
     { per_page: 100 },
   );
-
-  return {
-    installation,
-    repositories: accessibleRepositories.map(
+  const repositories = accessibleRepositories
+    .map(
       (repository): GitHubRepositoryOption => ({
         id: repository.id,
         owner: repository.owner.login,
@@ -125,8 +134,25 @@ export async function getInstallationRepositories(installationId: number) {
         defaultBranch: repository.default_branch,
         isPrivate: repository.private,
         htmlUrl: repository.html_url,
+        updatedAt: repository.updated_at,
       }),
-    ),
+    )
+    .sort((left, right) => {
+      const updatedAtDifference =
+        repositoryUpdatedAtTimestamp(right) -
+        repositoryUpdatedAtTimestamp(left);
+
+      return (
+        updatedAtDifference ||
+        left.fullName.localeCompare(right.fullName, undefined, {
+          sensitivity: "base",
+        })
+      );
+    });
+
+  return {
+    installation,
+    repositories,
     octokit,
   };
 }

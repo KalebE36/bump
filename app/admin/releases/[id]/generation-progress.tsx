@@ -143,6 +143,122 @@ function formatLogTime(at: string | null) {
     : "--:--:--";
 }
 
+function logField(message: string, field: string) {
+  const match = message.match(
+    new RegExp(`(?:^|\\s)${field}=(?:"((?:\\\\.|[^"])*)"|([^\\s]+))`),
+  );
+
+  if (!match) {
+    return null;
+  }
+
+  if (match[1] !== undefined) {
+    try {
+      return JSON.parse(`"${match[1]}"`) as string;
+    } catch {
+      return match[1];
+    }
+  }
+
+  return match[2] ?? null;
+}
+
+function logCount(message: string, field: string) {
+  const value = logField(message, field);
+  const count = value === null ? Number.NaN : Number(value);
+  return Number.isSafeInteger(count) && count >= 0 ? count : null;
+}
+
+function countLabel(
+  count: number | null,
+  singular: string,
+  plural = `${singular}s`,
+) {
+  return count === null
+    ? plural
+    : `${count} ${count === 1 ? singular : plural}`;
+}
+
+function readableGenerationLog(message: string) {
+  if (message.startsWith("generation.queued")) {
+    const repositories = logCount(message, "repositories");
+    return `Queued ${countLabel(repositories, "repository", "repositories")} for generation.`;
+  }
+
+  if (message.startsWith("range.selected")) {
+    const repository = logField(message, "repo");
+    const branch = logField(message, "branch");
+    const range = logField(message, "range")?.replace("..", " → ");
+    return `Selected ${repository ?? "repository"}${branch ? ` on ${branch}` : ""}${range ? ` · ${range}` : ""}.`;
+  }
+
+  if (message.startsWith("worker.started")) {
+    return "Started the generation worker.";
+  }
+
+  if (message.startsWith("range.verify")) {
+    const repositories = logCount(message, "repositories");
+    return `Checking commit ranges for ${countLabel(repositories, "repository", "repositories")}.`;
+  }
+
+  if (message.startsWith("range.verified")) {
+    const repository = logField(message, "repo");
+    return `Verified the selected range for ${repository ?? "the repository"}.`;
+  }
+
+  if (message.startsWith("github.collect ")) {
+    const repositories = logCount(message, "repositories");
+    return `Reading commits and pull requests from ${countLabel(repositories, "repository", "repositories")}.`;
+  }
+
+  if (message.startsWith("github.collected")) {
+    const repository = logField(message, "repo");
+    const commits = logCount(message, "commits");
+    const pullRequests = logCount(message, "pull_requests");
+    const files = logCount(message, "files");
+    return `Found ${countLabel(commits, "commit")}, ${countLabel(pullRequests, "pull request")}, and ${countLabel(files, "changed file")} in ${repository ?? "the repository"}.`;
+  }
+
+  if (message.startsWith("model.request")) {
+    const repositories = logCount(message, "repositories");
+    const sources = logCount(message, "sources");
+    const files = logCount(message, "files");
+    return `Analyzing ${countLabel(sources, "source")} and ${countLabel(files, "changed file")} across ${countLabel(repositories, "repository", "repositories")}.`;
+  }
+
+  if (message.startsWith("model.completed")) {
+    const items = logCount(message, "items");
+    return `The model drafted ${countLabel(items, "release item")}.`;
+  }
+
+  if (message.startsWith("sources.classified")) {
+    const included = logCount(message, "included");
+    const duplicate = logCount(message, "duplicate");
+    const internal = logCount(message, "internal");
+    return `Reviewed the sources · ${included ?? 0} included, ${duplicate ?? 0} duplicate, ${internal ?? 0} internal.`;
+  }
+
+  if (message.startsWith("draft.persist")) {
+    const items = logCount(message, "items");
+    const sources = logCount(message, "sources");
+    return `Saving ${countLabel(items, "release item")} with ${countLabel(sources, "supporting source")}.`;
+  }
+
+  if (message.startsWith("draft.ready")) {
+    const items = logCount(message, "items");
+    return `Draft ready with ${countLabel(items, "release item")}.`;
+  }
+
+  if (message.startsWith("generation.failed")) {
+    const repository = logField(message, "repo");
+    return repository
+      ? `Generation stopped while processing ${repository}.`
+      : "Generation stopped before the draft was ready.";
+  }
+
+  return message;
+}
+
 function getResponseError(value: unknown) {
   if (!value || typeof value !== "object") {
     return null;
@@ -289,14 +405,6 @@ export function GenerationProgress({
     };
   }, [initialStatus, releaseId, router]);
 
-  useEffect(() => {
-    const logList = logListRef.current;
-
-    if (logList) {
-      logList.scrollTop = logList.scrollHeight;
-    }
-  }, [progress.technicalLogs.length]);
-
   const generationFailed = progress.status === "generation_failed";
   const generationComplete =
     progress.status === "draft" || progress.status === "published";
@@ -318,9 +426,53 @@ export function GenerationProgress({
       : progress.currentStage
         ? `Generation update: ${progress.currentStage}`
         : "Waiting for the first generation update.";
+  const displayedTechnicalLogs: Array<
+    Omit<ReleaseGenerationTechnicalLog, "at"> & { at: string | null }
+  > = progress.technicalLogs.length
+    ? progress.technicalLogs.map((log) => ({
+        ...log,
+        message: readableGenerationLog(log.message),
+      }))
+    : [
+        {
+          at: null,
+          level: generationFailed ? "error" : "info",
+          message: visibleStage,
+        },
+      ];
+
+  useEffect(() => {
+    const logList = logListRef.current;
+    const focusedLog = logList?.querySelector<HTMLElement>(
+      '[data-log-focus="true"]',
+    );
+
+    if (!logList || !focusedLog) {
+      return;
+    }
+
+    const frame = requestAnimationFrame(() => {
+      const top =
+        focusedLog.offsetTop -
+        logList.clientHeight / 2 +
+        focusedLog.clientHeight / 2;
+      logList.scrollTo({
+        top,
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "auto"
+          : "smooth",
+      });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [progress.status, progress.technicalLogs.length]);
 
   return (
-    <section aria-busy={isWorking} className="mx-auto max-w-4xl">
+    <section
+      className="w-full"
+      aria-labelledby="generation-progress-title"
+      aria-describedby="generation-progress-description"
+    >
       <p
         className="sr-only"
         role="status"
@@ -330,105 +482,138 @@ export function GenerationProgress({
         {liveMessage}
       </p>
 
-      <div className="grid overflow-hidden border-y border-dashed border-border bg-muted/20 md:grid-cols-[minmax(17rem,0.8fr)_minmax(0,1.2fr)]">
-        <div className="flex items-center justify-center border-b border-border px-6 py-8 md:border-r md:border-b-0 md:py-10">
-          <DocumentAssembly active={isWorking} />
+      <div aria-busy={isWorking}>
+        <div className="grid gap-6 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:items-center sm:gap-8">
+          <div className="flex items-center justify-center sm:justify-start">
+            <DocumentAssembly active={isWorking} />
+          </div>
+
+          <div>
+            <h2
+              id="generation-progress-title"
+              className="text-xl font-semibold tracking-tight sm:text-2xl"
+            >
+              {generationFailed
+                ? "We couldn’t generate this draft."
+                : generationComplete
+                  ? "Your draft is ready."
+                  : "Hold on—we’re generating your draft."}
+            </h2>
+            <p
+              id="generation-progress-description"
+              className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground"
+            >
+              {generationFailed
+                ? "The steps completed before the interruption are listed below. Start again when you’re ready."
+                : generationComplete
+                  ? "Opening the editor so you can review every generated item."
+                  : "The editor will open automatically when the draft is ready. It’s safe to leave this page while generation continues."}
+            </p>
+          </div>
         </div>
 
-        <div className="flex flex-col justify-center px-6 py-8 sm:px-8 md:py-10 lg:px-10">
-          <p className="text-xs font-semibold tracking-widest text-muted-foreground uppercase">
-            {generationFailed
-              ? "Generation stopped"
-              : generationComplete
-                ? "Draft ready"
-                : "Draft in progress"}
-          </p>
-          <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
-            {generationFailed
-              ? "We couldn’t generate this draft."
-              : generationComplete
-                ? "Your draft is ready."
-                : "Hold on—we’re generating your draft."}
-          </h2>
-          <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">
-            {generationFailed
-              ? "Your completed work is listed below. Start again when you’re ready."
-              : generationComplete
-                ? "Opening the editor so you can review every generated item."
-                : "The editor will open automatically when the draft is ready. It’s safe to leave this page while generation continues."}
-          </p>
+        {errorMessage ? (
+          <div
+            role={generationFailed ? "alert" : "status"}
+            aria-live={generationFailed ? undefined : "polite"}
+            className="mt-6 flex items-start gap-3 border-l-2 border-border pl-4 text-sm leading-6"
+          >
+            <CircleAlert
+              className="mt-1 size-4 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <div>
+              <p className="font-medium">
+                {generationFailed
+                  ? "Generation failed"
+                  : "We can’t check the latest status"}
+              </p>
+              <p className="mt-1 text-muted-foreground">{errorMessage}</p>
+              <Link
+                href="/admin/new"
+                className={buttonVariants({
+                  variant: "outline",
+                  size: "sm",
+                  className: "mt-4",
+                })}
+              >
+                Back to new release
+              </Link>
+            </div>
+          </div>
+        ) : null}
 
-          <div className="mt-6 border-y border-border py-4">
-            <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              Current step
-            </p>
-            <p className="mt-2 flex items-start gap-2 text-sm font-medium leading-6">
-              {isWorking ? (
+        <div className="mt-8">
+          <div className="flex items-center justify-between border-b border-border pb-3">
+            <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              Generation log
+            </h3>
+            {isWorking ? (
+              <span className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground uppercase">
                 <span
-                  className="mt-2.5 size-1.5 shrink-0 rounded-full bg-foreground motion-safe:animate-pulse"
+                  className="size-1.5 rounded-full bg-foreground motion-safe:animate-pulse"
                   aria-hidden="true"
                 />
-              ) : null}
-              {visibleStage}
-            </p>
+                live
+              </span>
+            ) : null}
           </div>
 
-          {errorMessage ? (
-            <div
-              role="alert"
-              className="mt-4 flex items-start gap-3 bg-muted/40 px-4 py-3 text-sm leading-6"
-            >
-              <CircleAlert
-                className="mt-1 size-4 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <div>
-                <p className="font-medium">
-                  {generationFailed
-                    ? "Generation failed"
-                    : "We can’t check the latest status"}
-                </p>
-                <p className="mt-1 text-muted-foreground">{errorMessage}</p>
-                <Link
-                  href="/admin/new"
-                  className={buttonVariants({
-                    variant: "outline",
-                    size: "sm",
-                    className: "mt-4",
-                  })}
+          <ol
+            aria-label="Technical generation events"
+            className="divide-y divide-border border-b border-border"
+          >
+            {displayedTechnicalLogs.map((log, index) => {
+              const activeLog =
+                isWorking && index === displayedTechnicalLogs.length - 1;
+              const state = activeLog
+                ? "run"
+                : log.level === "success"
+                  ? "done"
+                  : log.level;
+
+              return (
+                <li
+                  key={`${index}:${log.at ?? "pending"}:${log.message}`}
+                  aria-current={activeLog ? "step" : undefined}
+                  className="grid grid-cols-[5.25rem_3.5rem_minmax(0,1fr)] gap-2 py-2.5 font-mono text-[11px] leading-5 sm:gap-3 sm:text-xs"
                 >
-                  Back to new release
-                </Link>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="mt-6">
-            <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              Completed
-            </h3>
-            {progress.completedStages.length > 0 ? (
-              <ol className="mt-3 space-y-2">
-                {progress.completedStages.map((stage, index) => (
-                  <li
-                    key={`${index}:${stage}`}
-                    className="flex items-start gap-2 text-sm leading-6 text-muted-foreground"
+                  {log.at ? (
+                    <time
+                      dateTime={log.at}
+                      className="text-muted-foreground tabular-nums"
+                    >
+                      {formatLogTime(log.at)}
+                    </time>
+                  ) : (
+                    <span className="text-muted-foreground tabular-nums">
+                      {formatLogTime(null)}
+                    </span>
+                  )}
+                  <span
+                    className={
+                      state === "error"
+                        ? "text-destructive uppercase"
+                        : activeLog || state === "done"
+                          ? "text-foreground uppercase"
+                          : "text-muted-foreground uppercase"
+                    }
                   >
-                    <Check
-                      className="mt-1.5 size-3.5 shrink-0 text-foreground"
-                      strokeWidth={2}
-                      aria-hidden="true"
-                    />
-                    <span>{stage}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="mt-3 text-sm text-muted-foreground">
-                No steps completed yet.
-              </p>
-            )}
-          </div>
+                    {state}
+                  </span>
+                  <span
+                    className={
+                      activeLog || state === "error"
+                        ? "break-words text-foreground"
+                        : "break-words text-muted-foreground"
+                    }
+                  >
+                    {log.message}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
         </div>
       </div>
     </section>

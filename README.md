@@ -71,6 +71,15 @@ Copy `MCP_API_KEY` from `.env`. Configure your client with the URL above and an
 }
 ```
 
+For easy Codex support, add the following to `~/.codex/config.toml`, replacing
+the placeholder with the `MCP_API_KEY` value from `.env`:
+
+```toml
+[mcp_servers.bump]
+url = "http://localhost:3000/api/mcp"
+http_headers = { Authorization = "Bearer <from the env>" }
+```
+
 Restart the MCP client after saving its configuration. A good first request is
 “Show me the Bump product settings.” If the client supports environment-backed
 secrets, use that instead of storing the key directly in its configuration.

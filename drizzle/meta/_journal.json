@@ -43,6 +43,20 @@
       "when": 1786312966339,
       "tag": "0005_release_range_next_cursor",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1786322011512,
+      "tag": "0006_bumpy_hammerhead",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1786322430841,
+      "tag": "0007_marvelous_groot",
+      "breakpoints": true
     }
   ]
 }

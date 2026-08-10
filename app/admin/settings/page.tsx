@@ -1,18 +1,18 @@
 import { requireAdminSession } from "@/lib/auth";
-import { publicConfig } from "@/lib/public-config";
+import { getBranding } from "@/lib/branding";
 import { AdminShell } from "../_components/admin-shell";
+import { BrandingForm } from "./branding-form";
 
 export default async function SettingsPage() {
   await requireAdminSession();
+  const branding = await getBranding();
 
   return (
     <AdminShell
       title="Settings"
-      description={`Product, repository, and ${publicConfig.changelogTitle.toLowerCase()} settings.`}
+      description="Manage the identity, public copy, and destinations used across your changelog."
     >
-      <div className="border-y border-border py-8 text-sm text-muted-foreground">
-        Settings controls will appear here.
-      </div>
+      <BrandingForm branding={branding} />
     </AdminShell>
   );
 }

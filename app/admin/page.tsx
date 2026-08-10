@@ -1,12 +1,11 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
 import {
   ChevronRight,
-  CircleAlert,
-  CircleCheck,
   GitBranch,
   GitFork,
 } from "lucide-react";
 import Link from "next/link";
+import { ToastFeedback } from "@/app/admin/_components/toast-feedback";
 import { getDb } from "@/db";
 import { repositories } from "@/db/schema";
 import { buttonVariants } from "@/components/ui/button";
@@ -89,34 +88,34 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
       }
     >
       {connected ? (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300">
-          <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>
-            <span className="font-medium">{connected}</span> is now connected.
-          </p>
-        </div>
+        <ToastFeedback
+          id={`admin-repository-connected:${connected}`}
+          title="Repository connected"
+          description={`${connected} is now connected.`}
+          variant="success"
+          clearQueryParams={["connected"]}
+        />
       ) : null}
 
       {deleted ? (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm">
-          <CircleCheck
-            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <p>
-            <span className="font-medium">{deleted}</span> was disconnected.
-          </p>
-        </div>
+        <ToastFeedback
+          id={`admin-repository-disconnected:${deleted}`}
+          title="Repository disconnected"
+          description={`${deleted} was disconnected.`}
+          variant="success"
+          clearQueryParams={["deleted"]}
+        />
       ) : null}
 
       {githubError && githubErrors[githubError] ? (
-        <div
-          role="alert"
-          className="mb-6 flex items-start gap-3 rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>{githubErrors[githubError]}</p>
-        </div>
+        <ToastFeedback
+          id={`admin-github-error:${githubError}`}
+          title="GitHub connection failed"
+          description={githubErrors[githubError]}
+          variant="error"
+          duration={7000}
+          clearQueryParams={["github_error"]}
+        />
       ) : null}
 
       {connectedRepositories.length === 0 ? (
@@ -144,11 +143,8 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
           </DocumentNavigationLink>
         </section>
       ) : (
-        <section
-          aria-labelledby="connected-repositories-heading"
-          className="border-y border-border"
-        >
-          <div className="flex items-center justify-between gap-4 py-4">
+        <section aria-labelledby="connected-repositories-heading">
+          <div className="flex items-center justify-between gap-4 border-b border-border pb-4">
             <h2
               id="connected-repositories-heading"
               className="text-base font-semibold"
@@ -159,7 +155,7 @@ export default async function AdminPage({ searchParams }: AdminPageProps) {
               {connectedRepositories.length} total
             </p>
           </div>
-          <ul className="divide-y divide-border border-t border-border">
+          <ul className="divide-y divide-border">
             {connectedRepositories.map((repository) => (
               <li key={repository.id}>
                 <Link

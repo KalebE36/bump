@@ -1,0 +1,2 @@
+ALTER TABLE "releases" DROP CONSTRAINT "releases_status_check";--> statement-breakpoint
+ALTER TABLE "releases" ADD CONSTRAINT "releases_status_check" CHECK ("releases"."status" in ('generating', 'generation_failed', 'draft', 'published'));

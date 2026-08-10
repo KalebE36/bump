@@ -26,7 +26,7 @@ export default async function GitHubInstallationsPage() {
       }
     >
       {installations.length > 0 ? (
-        <ul className="divide-y divide-border border-y border-border">
+        <ul className="divide-y divide-border">
           {installations.map((installation) => (
             <li
               key={installation.id}

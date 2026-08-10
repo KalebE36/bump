@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { publicConfig } from "@/lib/public-config";
+import { getBranding } from "@/lib/branding";
 import { logoutAction } from "../actions";
 import { ThemeToggle } from "../../_components/theme-toggle";
 
@@ -13,26 +13,34 @@ type AdminShellProps = {
   children: ReactNode;
 };
 
-const adminLinks = [
-  { href: "/admin/new", label: "New release" },
-  { href: "/admin/settings", label: "Settings" },
-];
-
-export function AdminShell({
+export async function AdminShell({
   title,
   description,
   eyebrow,
   actions,
   children,
 }: AdminShellProps) {
+  const branding = await getBranding();
+  const adminLinks = [
+    { href: "/admin/releases", label: "Changelogs" },
+    { href: "/admin/new", label: "New release" },
+    { href: "/admin/settings", label: "Settings" },
+  ];
+
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b border-border bg-background/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center px-4 sm:px-6">
-          <Link href="/admin" className="flex items-center gap-1.5 text-sm">
-            <span className="font-semibold">{publicConfig.appName}</span>
-            <span aria-hidden="true">/</span>
-            <span>Admin</span>
+          <Link
+            href="/admin"
+            className="flex min-w-0 items-center gap-1.5 text-sm"
+            title={`${branding.appName} / Admin`}
+          >
+            <span className="truncate font-semibold">{branding.appName}</span>
+            <span aria-hidden="true" className="shrink-0">
+              /
+            </span>
+            <span className="shrink-0">Admin</span>
           </Link>
           <nav
             className="ml-6 hidden items-center gap-1 lg:flex"
@@ -43,12 +51,13 @@ export function AdminShell({
                 key={link.href}
                 href={link.href}
                 className={buttonVariants({ variant: "ghost", size: "sm" })}
+                title={link.label}
               >
-                {link.label}
+                <span className="max-w-40 truncate">{link.label}</span>
               </Link>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             <Link
               href="/"
               className={buttonVariants({ variant: "ghost", size: "sm" })}
@@ -73,8 +82,9 @@ export function AdminShell({
                 key={link.href}
                 href={link.href}
                 className={buttonVariants({ variant: "ghost", size: "sm" })}
+                title={link.label}
               >
-                {link.label}
+                <span className="max-w-52 truncate">{link.label}</span>
               </Link>
             ))}
           </div>

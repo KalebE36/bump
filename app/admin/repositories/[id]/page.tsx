@@ -1,13 +1,12 @@
-import { countDistinct, desc, eq } from "drizzle-orm";
+import { countDistinct, desc, eq, sql } from "drizzle-orm";
 import {
-  CircleAlert,
-  CircleCheck,
   ExternalLink,
   GitBranch,
   GitCommitHorizontal,
 } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ToastFeedback } from "@/app/admin/_components/toast-feedback";
 import { getDb } from "@/db";
 import {
   releaseRepositoryRanges,
@@ -50,6 +49,20 @@ const detailDateFormatter = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
 });
+
+const recentReleaseSortDate = sql<string>`case
+  when ${releases.status} = 'published' then coalesce(
+    ${releases.releaseDate},
+    (${releases.publishedAt} at time zone 'UTC')::date,
+    (${releases.updatedAt} at time zone 'UTC')::date
+  )
+  else (${releases.updatedAt} at time zone 'UTC')::date
+end`;
+const recentReleaseSortTimestamp = sql<Date>`case
+  when ${releases.status} = 'published'
+    then coalesce(${releases.publishedAt}, ${releases.updatedAt})
+  else ${releases.updatedAt}
+end`;
 
 const repositoryErrors: Record<string, string> = {
   invalid_branch: "Choose a valid branch.",
@@ -97,7 +110,8 @@ export default async function RepositoryPage({
         version: releases.version,
         status: releases.status,
         releaseDate: releases.releaseDate,
-        createdAt: releases.createdAt,
+        publishedAt: releases.publishedAt,
+        updatedAt: releases.updatedAt,
       })
       .from(releases)
       .innerJoin(
@@ -105,7 +119,11 @@ export default async function RepositoryPage({
         eq(releaseRepositoryRanges.releaseId, releases.id),
       )
       .where(eq(releaseRepositoryRanges.repositoryId, repository.id))
-      .orderBy(desc(releases.createdAt))
+      .orderBy(
+        desc(recentReleaseSortDate),
+        desc(recentReleaseSortTimestamp),
+        desc(releases.id),
+      )
       .limit(5),
     db
       .select({ count: countDistinct(releases.id) })
@@ -203,26 +221,27 @@ export default async function RepositoryPage({
       </Link>
 
       {branchUpdated ? (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300">
-          <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>
-            Tracked branch updated to{" "}
-            <span className="font-medium">{repository.defaultBranch}</span>.
-          </p>
-        </div>
+        <ToastFeedback
+          id={`repository-branch-updated:${repository.id}:${repository.defaultBranch}`}
+          title="Tracked branch updated"
+          description={`Tracked branch updated to ${repository.defaultBranch}.`}
+          variant="success"
+          clearQueryParams={["updated"]}
+        />
       ) : null}
 
       {error && repositoryErrors[error] ? (
-        <div
-          role="alert"
-          className="mb-6 flex items-start gap-3 rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>{repositoryErrors[error]}</p>
-        </div>
+        <ToastFeedback
+          id={`repository-action-error:${repository.id}:${error}`}
+          title="Repository action failed"
+          description={repositoryErrors[error]}
+          variant="error"
+          duration={7000}
+          clearQueryParams={["error"]}
+        />
       ) : null}
 
-      <div className="divide-y divide-border border-y border-border">
+      <div className="divide-y divide-border">
         <section className="grid gap-5 py-7 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-8">
           <div>
             <h2 className="text-sm font-semibold">Connection</h2>
@@ -391,8 +410,13 @@ export default async function RepositoryPage({
                       {release.version ?? "Untitled draft"}
                     </span>
                     <span className="hidden text-sm text-muted-foreground sm:inline">
-                      {release.releaseDate ??
-                        detailDateFormatter.format(release.createdAt)}
+                      {release.status === "published" && release.releaseDate
+                        ? release.releaseDate
+                        : detailDateFormatter.format(
+                            release.status === "published"
+                              ? (release.publishedAt ?? release.updatedAt)
+                              : release.updatedAt,
+                          )}
                     </span>
                     <Badge
                       variant={
@@ -415,7 +439,7 @@ export default async function RepositoryPage({
         </section>
       </div>
 
-      <section className="mt-10 grid gap-5 border-y border-destructive/30 py-7 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-8">
+      <section className="mt-10 grid gap-5 border-t border-destructive/30 py-7 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-8">
         <h2 className="text-sm font-semibold text-destructive">
           Danger zone
         </h2>

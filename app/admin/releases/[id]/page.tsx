@@ -1,14 +1,12 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
 import {
   ChevronDown,
   CircleAlert,
   ExternalLink,
   GitCommitHorizontal,
-  GitPullRequest,
 } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChangelogRelease } from "@/app/_components/changelog-release";
 import { buttonVariants } from "@/components/ui/button";
 import { getDb } from "@/db";
 import {
@@ -20,8 +18,16 @@ import {
   repositories,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
+import { getBranding } from "@/lib/branding";
+import { getDefaultProduct } from "@/lib/products";
+import {
+  generationProgressView,
+  readReleaseGenerationProgress,
+} from "@/lib/release-generation-progress";
 import { cn } from "@/lib/utils";
 import { AdminShell } from "../../_components/admin-shell";
+import { ToastFeedback } from "../../_components/toast-feedback";
+import { GenerationProgress } from "./generation-progress";
 import { ReleaseEditor } from "./release-editor";
 
 const UUID_PATTERN =
@@ -81,7 +87,9 @@ export default async function AdminReleasePage({
   }>;
 }) {
   await requireAdminSession();
-  const [{ id }, resolvedSearchParams] = await Promise.all([
+  const [product, branding, { id }, resolvedSearchParams] = await Promise.all([
+    getDefaultProduct(),
+    getBranding(),
     params,
     searchParams,
   ]);
@@ -94,85 +102,143 @@ export default async function AdminReleasePage({
   const [release] = await db
     .select()
     .from(releases)
-    .where(eq(releases.id, id))
+    .where(and(eq(releases.id, id), eq(releases.productId, product.id)))
     .limit(1);
 
   if (!release) {
     notFound();
   }
 
-  const [ranges, items, sources, sourceLinks] = await Promise.all([
-    db
-      .select({
-        id: releaseRepositoryRanges.id,
-        repositoryId: repositories.id,
-        owner: repositories.owner,
-        repository: repositories.name,
-        disconnectedAt: repositories.disconnectedAt,
-        branch: releaseRepositoryRanges.branch,
-        cursorSha: releaseRepositoryRanges.cursorSha,
-        nextCursorSha: releaseRepositoryRanges.nextCursorSha,
-        baseSha: releaseRepositoryRanges.baseSha,
-        headSha: releaseRepositoryRanges.headSha,
-      })
-      .from(releaseRepositoryRanges)
-      .innerJoin(
-        repositories,
-        eq(repositories.id, releaseRepositoryRanges.repositoryId),
-      )
-      .where(eq(releaseRepositoryRanges.releaseId, release.id))
-      .orderBy(asc(repositories.owner), asc(repositories.name)),
-    db
-      .select()
-      .from(releaseItems)
-      .where(eq(releaseItems.releaseId, release.id))
-      .orderBy(asc(releaseItems.sortOrder)),
-    db
-      .select({
-        id: releaseSources.id,
-        kind: releaseSources.kind,
-        number: releaseSources.number,
-        title: releaseSources.title,
-        url: releaseSources.url,
-        author: releaseSources.author,
-        disposition: releaseSources.disposition,
-        omissionReason: releaseSources.omissionReason,
-        context: releaseSources.context,
-        createdAt: releaseSources.createdAt,
-        repositoryId: repositories.id,
-        repositoryOwner: repositories.owner,
-        repositoryName: repositories.name,
-      })
-      .from(releaseSources)
-      .innerJoin(
-        releaseRepositoryRanges,
-        eq(
-          releaseRepositoryRanges.id,
-          releaseSources.releaseRepositoryRangeId,
+  if (
+    release.status === "generating" ||
+    release.status === "generation_failed"
+  ) {
+    const progress = readReleaseGenerationProgress(
+      release.generationContext,
+    );
+    const progressView = generationProgressView(progress);
+    const repositoryCount = progress?.requestedRepositoryCount ?? 0;
+    const repositoryDescription = repositoryCount
+      ? `${repositoryCount} selected repositor${repositoryCount === 1 ? "y is" : "ies are"} contributing to this release.`
+      : "The selected repositories are contributing to this release.";
+
+    return (
+      <AdminShell
+        eyebrow="Draft editor"
+        title={
+          release.status === "generating"
+            ? "Generating release"
+            : "Generation stopped"
+        }
+        description={repositoryDescription}
+      >
+        <div className="mb-6">
+          <Link
+            href="/admin/releases"
+            className="text-sm text-muted-foreground hover:text-foreground"
+          >
+            ← {branding.changelogTitle}
+          </Link>
+        </div>
+
+        <GenerationProgress
+          releaseId={release.id}
+          initialStatus={release.status}
+          currentStage={progressView.currentStage}
+          completedStages={progressView.completedStages}
+          technicalLogs={progressView.technicalLogs}
+          initialError={progressView.error}
+        />
+      </AdminShell>
+    );
+  }
+
+  const [ranges, items, sources, sourceLinks, latestPublishedReleases] =
+    await Promise.all([
+      db
+        .select({
+          id: releaseRepositoryRanges.id,
+          repositoryId: repositories.id,
+          owner: repositories.owner,
+          repository: repositories.name,
+          disconnectedAt: repositories.disconnectedAt,
+          branch: releaseRepositoryRanges.branch,
+          cursorSha: releaseRepositoryRanges.cursorSha,
+          nextCursorSha: releaseRepositoryRanges.nextCursorSha,
+          baseSha: releaseRepositoryRanges.baseSha,
+          headSha: releaseRepositoryRanges.headSha,
+        })
+        .from(releaseRepositoryRanges)
+        .innerJoin(
+          repositories,
+          eq(repositories.id, releaseRepositoryRanges.repositoryId),
+        )
+        .where(eq(releaseRepositoryRanges.releaseId, release.id))
+        .orderBy(asc(repositories.owner), asc(repositories.name)),
+      db
+        .select()
+        .from(releaseItems)
+        .where(eq(releaseItems.releaseId, release.id))
+        .orderBy(asc(releaseItems.sortOrder)),
+      db
+        .select({
+          id: releaseSources.id,
+          kind: releaseSources.kind,
+          number: releaseSources.number,
+          title: releaseSources.title,
+          url: releaseSources.url,
+          author: releaseSources.author,
+          disposition: releaseSources.disposition,
+          omissionReason: releaseSources.omissionReason,
+          context: releaseSources.context,
+          createdAt: releaseSources.createdAt,
+          repositoryId: repositories.id,
+          repositoryOwner: repositories.owner,
+          repositoryName: repositories.name,
+        })
+        .from(releaseSources)
+        .innerJoin(
+          releaseRepositoryRanges,
+          eq(
+            releaseRepositoryRanges.id,
+            releaseSources.releaseRepositoryRangeId,
+          ),
+        )
+        .innerJoin(
+          repositories,
+          eq(repositories.id, releaseRepositoryRanges.repositoryId),
+        )
+        .where(eq(releaseSources.releaseId, release.id))
+        .orderBy(
+          asc(repositories.owner),
+          asc(repositories.name),
+          asc(releaseSources.createdAt),
         ),
-      )
-      .innerJoin(
-        repositories,
-        eq(repositories.id, releaseRepositoryRanges.repositoryId),
-      )
-      .where(eq(releaseSources.releaseId, release.id))
-      .orderBy(
-        asc(repositories.owner),
-        asc(repositories.name),
-        asc(releaseSources.createdAt),
-      ),
-    db
-      .select({
-        itemId: releaseItemSources.releaseItemId,
-        sourceId: releaseItemSources.releaseSourceId,
-      })
-      .from(releaseItemSources)
-      .innerJoin(
-        releaseItems,
-        eq(releaseItems.id, releaseItemSources.releaseItemId),
-      )
-      .where(eq(releaseItems.releaseId, release.id)),
-  ]);
+      db
+        .select({
+          itemId: releaseItemSources.releaseItemId,
+          sourceId: releaseItemSources.releaseSourceId,
+        })
+        .from(releaseItemSources)
+        .innerJoin(
+          releaseItems,
+          eq(releaseItems.id, releaseItemSources.releaseItemId),
+        )
+        .where(eq(releaseItems.releaseId, release.id)),
+      db
+        .select({ version: releases.version })
+        .from(releases)
+        .where(
+          and(
+            eq(releases.productId, release.productId),
+            eq(releases.status, "published"),
+            isNotNull(releases.version),
+            isNotNull(releases.publishedAt),
+          ),
+        )
+        .orderBy(desc(releases.publishedAt), desc(releases.id))
+        .limit(1),
+    ]);
   const sourceIdsByItem = new Map<string, string[]>();
 
   for (const link of sourceLinks) {
@@ -218,15 +284,15 @@ export default async function AdminReleasePage({
     >
       <div className="mb-6">
         <Link
-          href="/admin/new"
+          href="/admin/releases"
           className="text-sm text-muted-foreground hover:text-foreground"
         >
-          ← Product releases
+          ← {branding.changelogTitle}
         </Link>
       </div>
 
-      <details className="group mb-6 border-y border-border">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-3 text-sm [&::-webkit-details-marker]:hidden">
+      <details className="group mb-6 border-b border-border">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-3 text-sm group-open:border-b group-open:border-border [&::-webkit-details-marker]:hidden">
           <span>
             <span className="font-medium">Release sources</span>
             <span className="ml-2 text-muted-foreground">
@@ -238,7 +304,7 @@ export default async function AdminReleasePage({
             aria-hidden="true"
           />
         </summary>
-        <div className="divide-y divide-border border-t border-border">
+        <div className="divide-y divide-border">
           {ranges.map((range) => {
             const label = (
               <>
@@ -318,143 +384,78 @@ export default async function AdminReleasePage({
       ) : null}
 
       {resolvedSearchParams.generated || resolvedSearchParams.saved ? (
-        <div
-          role="status"
-          className="mb-6 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300"
-        >
-          {resolvedSearchParams.generated
-            ? "Draft generated from the selected GitHub repositories. Review every item before publishing."
-            : "Draft saved."}
-        </div>
+        <ToastFeedback
+          id={`release-${release.id}-${resolvedSearchParams.generated ? "generated" : "saved"}`}
+          variant="success"
+          title={
+            resolvedSearchParams.generated
+              ? "Draft generated"
+              : release.status === "published"
+                ? "Published release updated"
+                : "Draft saved"
+          }
+          description={
+            resolvedSearchParams.generated
+              ? "Review every generated item before publishing."
+              : undefined
+          }
+          clearQueryParams={["generated", "saved"]}
+        />
       ) : null}
 
       {resolvedSearchParams.existing ? (
-        <div
-          role="status"
-          className="mb-6 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm"
-        >
-          A draft already exists for this exact set of repository ranges, so
-          Bump opened it instead of spending another generation request.
-        </div>
+        <ToastFeedback
+          id={`release-${release.id}-existing`}
+          variant="info"
+          title="Existing draft opened"
+          description="A draft already exists for this exact set of repository ranges, so Bump opened it instead of spending another generation request."
+          clearQueryParams={["existing"]}
+        />
       ) : null}
 
-      {release.status === "draft" ? (
-        <ReleaseEditor
-          release={{
-            id: release.id,
-            version: release.version ?? "",
-            title: release.title ?? "",
-            summary: release.summary ?? "",
-            createdAt: release.createdAt.toISOString(),
-            repositoryRanges: ranges.map((range) => ({
-              repositoryId: range.repositoryId,
-              fullName: `${range.owner}/${range.repository}`,
-              baseSha: range.baseSha,
-              headSha: range.headSha,
-            })),
-          }}
-          initialItems={items.map((item) => ({
-            id: item.id,
-            category: item.category,
-            title: item.title ?? "",
-            description: item.description,
-            isBreaking: item.isBreaking,
-            sourceIds: sourceIdsByItem.get(item.id) ?? [],
-          }))}
-          sources={sources.map((source) => ({
-            id: source.id,
-            kind: source.kind,
-            number: source.number,
-            title: source.title,
-            url: source.url,
-            author: source.author,
-            repositoryId: source.repositoryId,
-            repositoryName: `${source.repositoryOwner}/${source.repositoryName}`,
-            disposition: source.disposition,
-            omissionReason: source.omissionReason,
-            decision: readSourceDecision(source.context),
-          }))}
-        />
-      ) : (
-        <div className="space-y-10">
-          <div className="min-w-0">
-            <ChangelogRelease
-              release={{
-                id: release.id,
-                version: release.version ?? "Release",
-                title: release.title ?? "Release notes",
-                description: release.summary ?? "",
-                publishedAt:
-                  release.publishedAt?.toISOString() ??
-                  release.createdAt.toISOString(),
-                href: publicPath ?? undefined,
-                items: items.map((item) => ({
-                  id: item.id,
-                  category: item.category,
-                  title: item.title,
-                  description: item.description,
-                  isBreaking: item.isBreaking,
-                })),
-              }}
-              showReadMore={false}
-              titleAs="h2"
-            />
-          </div>
-          <details className="group border-y border-border">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 text-sm [&::-webkit-details-marker]:hidden">
-              <span className="font-semibold">GitHub evidence</span>
-              <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                {sources.length}
-                <ChevronDown
-                  className="size-4 transition-transform group-open:rotate-180"
-                  aria-hidden="true"
-                />
-              </span>
-            </summary>
-            <ul className="max-h-[32rem] divide-y divide-border overflow-y-auto border-t border-border">
-              {sources.map((source) => (
-                <li key={source.id} className="flex items-start gap-2 py-3 text-sm">
-                  {source.kind === "pull_request" ? (
-                    <GitPullRequest
-                      className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <GitCommitHorizontal
-                      className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <p className="mb-0.5 truncate text-xs text-muted-foreground">
-                      {source.repositoryOwner}/{source.repositoryName}
-                    </p>
-                    {source.url ? (
-                      <a
-                        href={source.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="line-clamp-2 font-medium hover:underline"
-                      >
-                        {source.kind === "pull_request" && source.number
-                          ? `#${source.number} ${source.title}`
-                          : source.title}
-                      </a>
-                    ) : (
-                      <p className="line-clamp-2 font-medium">{source.title}</p>
-                    )}
-                    {source.author ? (
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {source.author}
-                      </p>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </details>
-        </div>
-      )}
+      <ReleaseEditor
+        release={{
+          id: release.id,
+          status: release.status,
+          version: release.version ?? "",
+          title: release.title ?? "",
+          summary: release.summary ?? "",
+          releaseDate:
+            release.releaseDate ??
+            release.publishedAt?.toISOString().slice(0, 10) ??
+            new Date().toISOString().slice(0, 10),
+          createdAt: release.createdAt.toISOString(),
+          updatedAt: release.updatedAt.toISOString(),
+          repositoryRanges: ranges.map((range) => ({
+            repositoryId: range.repositoryId,
+            fullName: `${range.owner}/${range.repository}`,
+            baseSha: range.baseSha,
+            headSha: range.headSha,
+          })),
+        }}
+        latestPublishedVersion={latestPublishedReleases[0]?.version ?? null}
+        initialItems={items.map((item) => ({
+          id: item.id,
+          category: item.category,
+          title: item.title ?? "",
+          description: item.description,
+          isBreaking: item.isBreaking,
+          sourceIds: sourceIdsByItem.get(item.id) ?? [],
+        }))}
+        sources={sources.map((source) => ({
+          id: source.id,
+          kind: source.kind,
+          number: source.number,
+          title: source.title,
+          url: source.url,
+          author: source.author,
+          repositoryId: source.repositoryId,
+          repositoryName: `${source.repositoryOwner}/${source.repositoryName}`,
+          disposition: source.disposition,
+          omissionReason: source.omissionReason,
+          decision: readSourceDecision(source.context),
+        }))}
+      />
     </AdminShell>
   );
 }

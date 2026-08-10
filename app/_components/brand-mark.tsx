@@ -1,14 +1,16 @@
-/* eslint-disable @next/next/no-img-element -- Logo hosts are configured at deployment time. */
+/* eslint-disable @next/next/no-img-element -- Administrators can configure arbitrary logo hosts. */
 
 import { cn } from "@/lib/utils";
-import { publicConfig } from "@/lib/public-config";
+import { getBranding } from "@/lib/branding";
 
 type BrandMarkProps = {
   className?: string;
 };
 
-export function BrandMark({ className }: BrandMarkProps) {
-  if (publicConfig.companyLogoUrl) {
+export async function BrandMark({ className }: BrandMarkProps) {
+  const branding = await getBranding();
+
+  if (branding.companyLogoUrl) {
     return (
       <span
         className={cn(
@@ -17,7 +19,7 @@ export function BrandMark({ className }: BrandMarkProps) {
         )}
       >
         <img
-          src={publicConfig.companyLogoUrl}
+          src={branding.companyLogoUrl}
           alt=""
           aria-hidden="true"
           className="size-full object-contain"
@@ -34,7 +36,7 @@ export function BrandMark({ className }: BrandMarkProps) {
         className,
       )}
     >
-      {publicConfig.appName.charAt(0).toUpperCase()}
+      {branding.appName.charAt(0).toUpperCase()}
     </span>
   );
 }

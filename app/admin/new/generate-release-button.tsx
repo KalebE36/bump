@@ -16,7 +16,7 @@ function GenerateButton({
   return (
     <Button type="submit" disabled={disabled || pending}>
       <Sparkles data-icon="inline-start" />
-      {pending ? "Reading GitHub and drafting…" : label}
+      {pending ? "Opening editor…" : label}
     </Button>
   );
 }

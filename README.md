@@ -80,7 +80,6 @@ openssl rand -base64 32
 
 Keep the GitHub private key on one quoted line with each original line break
 replaced by `\n`. The database values and AI model already have local defaults.
-The remaining `NEXT_PUBLIC_*` branding values are optional.
 
 ### 4. Start the database and app
 
@@ -147,7 +146,10 @@ Open [http://localhost:3001](http://localhost:3001). Use
 ## Admin and developer tools
 
 The admin at `/admin` manages connected repositories, tracked branches, exact
-release ranges, AI-generated drafts, source evidence, editing, and publishing.
+release ranges, AI-generated drafts, source evidence, editing, publishing, and
+public branding. Open **Admin → Settings** to change the product and company
+names, logo URL, changelog title and description, and public navigation links.
+Branding changes are stored in PostgreSQL and appear without rebuilding the app.
 Published releases are also available as JSON at `/api/releases` and RSS at
 `/feed.xml`; `/api/health` checks both the app and its database connection.
 
@@ -165,7 +167,20 @@ Use migrations for setup: they create the schema and seed the required default
 product. `db:push` only synchronizes table definitions and does not run that data
 migration.
 
-Customize the public product name, company name, logo, changelog copy, metadata,
-RSS feed, and navigation links with the `NEXT_PUBLIC_*` values in `.env`. These
-values are public and are embedded when the app builds; passwords, API keys,
-the session secret, database URL, and GitHub private key remain server-only.
+Existing deployments can keep their legacy `NEXT_PUBLIC_APP_NAME`,
+`NEXT_PUBLIC_COMPANY_NAME`, `NEXT_PUBLIC_COMPANY_LOGO_URL`,
+`NEXT_PUBLIC_CHANGELOG_TITLE`, `NEXT_PUBLIC_CHANGELOG_DESCRIPTION`,
+`NEXT_PUBLIC_COMPANY_WEBSITE_URL`, `NEXT_PUBLIC_DOCS_URL`, and
+`NEXT_PUBLIC_GITHUB_URL` values. Bump uses them as runtime fallback values until
+branding is saved in **Admin → Settings** for the first time; that save makes
+the database authoritative. These legacy values are no longer needed for new
+installations. Operational configuration such as the app URL, GitHub App
+settings, passwords, API keys, session secret, and database URL remains in
+`.env`.
+
+When upgrading an existing installation, apply the committed database
+migrations before restarting the app. Non-Compose Docker deployments that
+previously supplied branding with `docker build --build-arg` must pass those
+legacy values to the running container instead (for example with `docker run -e`)
+until they have opened **Admin → Settings** and saved the database-backed
+values once.

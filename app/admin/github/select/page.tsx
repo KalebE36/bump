@@ -1,5 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { ExternalLink, GitFork, LockKeyhole, Plus } from "lucide-react";
+import { ToastFeedback } from "@/app/admin/_components/toast-feedback";
 import { getDb } from "@/db";
 import { repositories as repositoryTable } from "@/db/schema";
 import { AdminShell } from "@/app/admin/_components/admin-shell";
@@ -45,7 +46,7 @@ export default async function RepositorySelectionPage({
         title="Choose a repository"
         description="The GitHub installation could not be identified."
       >
-        <div className="border-y border-border bg-muted/20 px-4 py-8 text-sm text-muted-foreground">
+        <div className="bg-muted/20 px-4 py-8 text-sm text-muted-foreground">
           Return to the dashboard and start the connection again.
         </div>
       </AdminShell>
@@ -123,16 +124,18 @@ export default async function RepositorySelectionPage({
       }
     >
       {error && selectionErrors[error] ? (
-        <div
-          role="alert"
-          className="mb-6 rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          {selectionErrors[error]}
-        </div>
+        <ToastFeedback
+          id={`repository-selection-error:${error}`}
+          title="Couldn’t connect repository"
+          description={selectionErrors[error]}
+          variant="error"
+          duration={7000}
+          clearQueryParams={["error"]}
+        />
       ) : null}
 
       {repositories.length > 0 ? (
-        <ul className="divide-y divide-border border-y border-border">
+        <ul className="divide-y divide-border">
           {repositories.map((repository) => {
             const isConnected = connectedRepositoryIds.has(
               String(repository.id),

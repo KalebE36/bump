@@ -27,6 +27,7 @@ import {
   updateReleaseAction,
   type ReleaseEditorActionState,
 } from "../actions";
+import { ToastFeedback } from "../../_components/toast-feedback";
 
 type EditorSource = {
   id: string;
@@ -59,10 +60,13 @@ type EditorItem = {
 type ReleaseEditorProps = {
   release: {
     id: string;
+    status: "draft" | "published";
     version: string;
     title: string;
     summary: string;
+    releaseDate: string;
     createdAt: string;
+    updatedAt: string;
     repositoryRanges: Array<{
       repositoryId: string;
       fullName: string;
@@ -70,6 +74,7 @@ type ReleaseEditorProps = {
       headSha: string;
     }>;
   };
+  latestPublishedVersion: string | null;
   initialItems: EditorItem[];
   sources: EditorSource[];
 };
@@ -88,8 +93,17 @@ const initialActionState: ReleaseEditorActionState = {
   message: null,
 };
 
-function EditorActions() {
+function EditorActions({ status }: { status: "draft" | "published" }) {
   const { pending } = useFormStatus();
+
+  if (status === "published") {
+    return (
+      <Button type="submit" name="intent" value="save" disabled={pending}>
+        <Save data-icon="inline-start" />
+        {pending ? "Saving…" : "Save changes"}
+      </Button>
+    );
+  }
 
   return (
     <div className="flex flex-wrap justify-end gap-2">
@@ -118,11 +132,13 @@ function EditorActions() {
 
 export function ReleaseEditor({
   release,
+  latestPublishedVersion,
   initialItems,
   sources,
 }: ReleaseEditorProps) {
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [version, setVersion] = useState(release.version);
+  const [releaseDate, setReleaseDate] = useState(release.releaseDate);
   const [title, setTitle] = useState(release.title);
   const [summary, setSummary] = useState(release.summary);
   const [items, setItems] = useState(initialItems);
@@ -139,20 +155,60 @@ export function ReleaseEditor({
     () => new Set(items.flatMap((item) => item.sourceIds)),
     [items],
   );
+  const databaseIdByDecisionSourceId = useMemo(
+    () =>
+      new Map(
+        sources.flatMap((source) =>
+          source.decision ? [[source.decision.sourceId, source.id]] : [],
+        ),
+      ),
+    [sources],
+  );
+  const coveredDuplicateSourceIds = useMemo(
+    () =>
+      new Set(
+        sources.flatMap((source) => {
+          const representativeSourceId =
+            source.decision?.disposition === "duplicate"
+              ? source.decision.representativeSourceId
+              : null;
+          const representativeDatabaseId = representativeSourceId
+            ? databaseIdByDecisionSourceId.get(representativeSourceId)
+            : null;
+
+          return !representedSourceIds.has(source.id) &&
+            representativeDatabaseId &&
+            representedSourceIds.has(representativeDatabaseId)
+            ? [source.id]
+            : [];
+        }),
+      ),
+    [databaseIdByDecisionSourceId, representedSourceIds, sources],
+  );
   const sourceCoverage = useMemo(
     () => ({
       represented: sources.filter((source) =>
         representedSourceIds.has(source.id),
       ).length,
-      duplicate: sources.filter(
-        (source) => source.decision?.disposition === "duplicate",
-      ).length,
+      duplicate: coveredDuplicateSourceIds.size,
       internal: sources.filter(
-        (source) => source.decision?.disposition === "internal",
+        (source) =>
+          !representedSourceIds.has(source.id) &&
+          source.decision?.disposition === "internal",
       ).length,
-      notEvaluated: sources.filter((source) => source.decision === null).length,
+      uncovered: sources.filter(
+        (source) =>
+          !representedSourceIds.has(source.id) &&
+          (source.decision?.disposition === "included" ||
+            (source.decision?.disposition === "duplicate" &&
+              !coveredDuplicateSourceIds.has(source.id))),
+      ).length,
+      notEvaluated: sources.filter(
+        (source) =>
+          !representedSourceIds.has(source.id) && source.decision === null,
+      ).length,
     }),
-    [representedSourceIds, sources],
+    [coveredDuplicateSourceIds, representedSourceIds, sources],
   );
   const pullRequestCount = sources.filter(
     (source) => source.kind === "pull_request",
@@ -160,11 +216,13 @@ export function ReleaseEditor({
   const commitCount = sources.filter(
     (source) => source.kind === "commit",
   ).length;
+  const isPublished = release.status === "published";
   const previewRelease = {
     id: release.id,
     version: version || "Draft",
     title: title || "Untitled release",
     description: summary || "Add a short overview of this release.",
+    releaseDate: releaseDate || release.createdAt.slice(0, 10),
     publishedAt: release.createdAt,
     items: items.map((item) => ({
       id: item.id,
@@ -215,10 +273,23 @@ export function ReleaseEditor({
   }
 
   return (
-    <form action={formAction}>
+    <form
+      action={formAction}
+      aria-describedby={
+        actionState.status === "error"
+          ? `release-editor-error-${release.id}`
+          : undefined
+      }
+    >
       <input type="hidden" name="version" value={version} />
+      <input type="hidden" name="releaseDate" value={releaseDate} />
       <input type="hidden" name="title" value={title} />
       <input type="hidden" name="summary" value={summary} />
+      <input
+        type="hidden"
+        name="updatedAt"
+        value={actionState.updatedAt ?? release.updatedAt}
+      />
       <input
         type="hidden"
         name="items"
@@ -277,16 +348,28 @@ export function ReleaseEditor({
       </div>
 
       {actionState.message ? (
-        <div
-          role={actionState.status === "error" ? "alert" : "status"}
-          className={
+        <ToastFeedback
+          id={`release-editor-${release.id}`}
+          title={
             actionState.status === "error"
-              ? "mt-6 border-y border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-              : "mt-6 border-y border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-300"
+              ? "Release could not be saved"
+              : "Release saved"
           }
+          description={actionState.message}
+          variant={actionState.status === "error" ? "error" : "success"}
+          duration={actionState.status === "error" ? 10_000 : undefined}
+          eventKey={actionState}
+        />
+      ) : null}
+
+      {actionState.status === "error" && actionState.message ? (
+        <p
+          id={`release-editor-error-${release.id}`}
+          role="alert"
+          className="mt-4 text-sm leading-6 text-destructive"
         >
           {actionState.message}
-        </div>
+        </p>
       ) : null}
 
       {mode === "preview" ? (
@@ -301,7 +384,7 @@ export function ReleaseEditor({
         <div className="mt-8 space-y-10">
           <section
             aria-labelledby="release-details-heading"
-            className="border-y border-border"
+            className="border-b border-border"
           >
             <div className="grid gap-5 py-6 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-8">
               <div>
@@ -312,11 +395,11 @@ export function ReleaseEditor({
                   Release details
                 </h2>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  Public heading and overview
+                  Public date, heading, and overview
                 </p>
               </div>
               <div className="grid gap-4">
-                <div className="grid gap-4 sm:grid-cols-[8rem_minmax(0,1fr)]">
+                <div className="grid gap-4 md:grid-cols-[9rem_11rem_minmax(0,1fr)]">
                   <div className="space-y-1.5">
                     <label
                       htmlFor="release-version"
@@ -330,7 +413,51 @@ export function ReleaseEditor({
                       onChange={(event) => setVersion(event.target.value)}
                       placeholder="v1.0.0"
                       maxLength={80}
+                      readOnly={isPublished}
+                      aria-describedby="release-version-hint"
                     />
+                    <p
+                      id="release-version-hint"
+                      className="text-xs leading-5 text-muted-foreground"
+                    >
+                      {isPublished ? (
+                        "Locked after publishing to preserve the public URL."
+                      ) : latestPublishedVersion ? (
+                        <>
+                          Last published: {" "}
+                          <span className="font-mono text-foreground">
+                            {latestPublishedVersion}
+                          </span>
+                        </>
+                      ) : (
+                        "No published version yet."
+                      )}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="release-date"
+                      className="text-xs font-medium"
+                    >
+                      Release date
+                    </label>
+                    <Input
+                      id="release-date"
+                      type="date"
+                      value={releaseDate}
+                      onChange={(event) => setReleaseDate(event.target.value)}
+                      min="1000-01-01"
+                      max="9999-12-31"
+                      aria-describedby="release-date-hint"
+                    />
+                    <p
+                      id="release-date-hint"
+                      className="text-xs leading-5 text-muted-foreground"
+                    >
+                      {isPublished
+                        ? "Updates the date shown on the public changelog."
+                        : "Required to publish; it does not schedule publication."}
+                    </p>
                   </div>
                   <div className="space-y-1.5">
                     <label
@@ -380,7 +507,9 @@ export function ReleaseEditor({
                   <Badge variant="secondary">{items.length}</Badge>
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Edit, classify, reorder, or remove changes before publishing.
+                  {isPublished
+                    ? "Edit, classify, reorder, or remove public changelog items."
+                    : "Edit, classify, reorder, or remove changes before publishing."}
                 </p>
               </div>
               <Button
@@ -395,7 +524,7 @@ export function ReleaseEditor({
             </div>
 
             {items.length > 0 ? (
-              <div className="divide-y divide-border border-y border-border">
+              <div className="divide-y divide-border border-t border-border">
                 {items.map((item, index) => {
                   const itemSources = item.sourceIds.flatMap((sourceId) => {
                     const source = sourcesById.get(sourceId);
@@ -580,23 +709,27 @@ export function ReleaseEditor({
                 role="status"
                 className="border-y border-dashed border-border bg-muted/20 px-6 py-8 text-center text-sm text-muted-foreground"
               >
-                All generated items have been removed. Reload the page to restore
-                unsaved changes, or generate a fresh draft.
+                {isPublished
+                  ? "A published release needs at least one item. Add one before saving."
+                  : "All generated items have been removed. Reload the page to restore unsaved changes, or generate a fresh draft."}
               </div>
             )}
           </section>
 
-          <details className="border-y border-border">
-            <summary className="cursor-pointer py-4 text-sm font-semibold marker:text-muted-foreground">
+          <details className="group border-b border-border">
+            <summary className="cursor-pointer py-4 text-sm font-semibold marker:text-muted-foreground group-open:border-b group-open:border-border">
               Source coverage
               <span className="ml-2 font-normal text-muted-foreground">
                 {sourceCoverage.represented} of {sources.length} represented
+                {sourceCoverage.uncovered > 0
+                  ? ` · ${sourceCoverage.uncovered} need review`
+                  : ""}
               </span>
             </summary>
-            <div className="border-t border-border py-5">
+            <div className="py-5">
               <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-                Every evaluated source is either represented, deduplicated, or
-                marked internal with a concrete reason.
+                Review how each evaluated source is represented, deduplicated,
+                or intentionally marked internal.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Badge variant="secondary">
@@ -612,6 +745,11 @@ export function ReleaseEditor({
                     {sourceCoverage.internal} internal
                   </Badge>
                 ) : null}
+                {sourceCoverage.uncovered > 0 ? (
+                  <Badge variant="destructive">
+                    {sourceCoverage.uncovered} uncovered
+                  </Badge>
+                ) : null}
                 {sourceCoverage.notEvaluated > 0 ? (
                   <Badge variant="outline">
                     {sourceCoverage.notEvaluated} not evaluated
@@ -620,20 +758,27 @@ export function ReleaseEditor({
               </div>
 
               {sources.length > 0 ? (
-                <ul className="mt-5 max-h-[32rem] divide-y divide-border overflow-y-auto border-y border-border pr-1">
+                <ul className="mt-5 max-h-[32rem] divide-y divide-border overflow-y-auto border-t border-border pr-1">
                   {sources.map((source) => {
                     const isRepresented = representedSourceIds.has(source.id);
+                    const isCoveredDuplicate =
+                      coveredDuplicateSourceIds.has(source.id);
                     const coverageLabel = isRepresented
                       ? "Included"
-                      : source.decision?.disposition === "duplicate"
+                      : isCoveredDuplicate
                         ? "Duplicate"
                         : source.decision?.disposition === "internal"
                           ? "Internal"
+                          : source.decision?.disposition === "duplicate"
+                            ? "Uncovered"
                           : source.decision?.disposition === "included"
                             ? "Removed"
                             : "Not evaluated";
                     const coverageReason = isRepresented
                       ? null
+                      : source.decision?.disposition === "duplicate" &&
+                          !isCoveredDuplicate
+                        ? "Its representative source is no longer linked to a release item."
                       : source.decision?.disposition === "included"
                         ? source.omissionReason ??
                           "No longer linked to a release item in this edit."
@@ -684,7 +829,13 @@ export function ReleaseEditor({
                               </p>
                             )}
                             <Badge
-                              variant={isRepresented ? "secondary" : "outline"}
+                              variant={
+                                isRepresented
+                                  ? "secondary"
+                                  : coverageLabel === "Uncovered"
+                                    ? "destructive"
+                                    : "outline"
+                              }
                               className="h-4 px-1.5 text-[10px]"
                             >
                               {coverageLabel}
@@ -721,10 +872,11 @@ export function ReleaseEditor({
       <div className="sticky bottom-0 z-10 -mx-4 mt-10 border-t border-border bg-background/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
         <div className="mx-auto flex max-w-6xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-muted-foreground">
-            Publishing locks this draft. Forward ranges advance to their
-            selected end; historical ranges keep their saved cursor.
+            {isPublished
+              ? "Saved changes update the public changelog immediately. Publication state and repository cursors stay unchanged."
+              : "Publishing locks this draft. Forward ranges advance to their selected end; historical ranges keep their saved cursor."}
           </p>
-          <EditorActions />
+          <EditorActions status={release.status} />
         </div>
       </div>
     </form>

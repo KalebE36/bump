@@ -1,9 +1,8 @@
 import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
-import {
-  CircleAlert,
-  GitFork,
-} from "lucide-react";
+import { GitFork } from "lucide-react";
 import Link from "next/link";
+import { Suspense } from "react";
+import { ToastFeedback } from "@/app/admin/_components/toast-feedback";
 import { DocumentNavigationLink } from "@/components/document-navigation-link";
 import { buttonVariants } from "@/components/ui/button";
 import { getDb } from "@/db";
@@ -26,6 +25,9 @@ import {
   ReleaseRangeForm,
   type ReleaseRangeFormRepository,
 } from "./release-range-form";
+import { ReleaseRangeSkeleton } from "./release-range-skeleton";
+
+export const maxDuration = 300;
 
 type NewReleasePageProps = {
   searchParams: Promise<{
@@ -148,6 +150,49 @@ async function mapBacklogs(
   return results;
 }
 
+async function ReleaseRangeSection({
+  connectedRepositories,
+  focusedRepositoryId,
+}: {
+  connectedRepositories: Repository[];
+  focusedRepositoryId: string | undefined;
+}) {
+  const backlogs = await mapBacklogs(connectedRepositories);
+
+  return (
+    <ReleaseRangeForm
+      key={backlogs
+        .map(
+          ({ repository, summary }) =>
+            `${repository.id}:${repository.changelogCursorSha}:${summary?.headSha ?? "unavailable"}`,
+        )
+        .join("|")}
+      repositories={backlogs.map(
+        ({ repository, summary, commits, error: backlogError }) =>
+          ({
+            id: repository.id,
+            fullName: `${repository.owner}/${repository.name}`,
+            branch: repository.defaultBranch,
+            cursorSha: repository.changelogCursorSha,
+            cursorLabel: repository.changelogCursorLabel,
+            focused: focusedRepositoryId === repository.id,
+            error: backlogError,
+            summary: summary
+              ? {
+                  status: summary.status,
+                  headSha: summary.headSha,
+                  generationHeadSha: summary.generationHeadSha,
+                  commitCount: summary.commitCount,
+                  behindBy: summary.behindBy,
+                }
+              : null,
+            commits,
+          }) satisfies ReleaseRangeFormRepository,
+      )}
+    />
+  );
+}
+
 export default async function NewReleasePage({
   searchParams,
 }: NewReleasePageProps) {
@@ -195,7 +240,6 @@ export default async function NewReleasePage({
   )
     ? requestedRepositoryId
     : undefined;
-  const backlogs = await mapBacklogs(connectedRepositories);
   const error = firstValue(resolvedSearchParams.error);
   const errorRepository = connectedRepositories.find(
     (repository) => repository.id === requestedRepositoryId,
@@ -207,36 +251,33 @@ export default async function NewReleasePage({
       description="Choose the repositories that shipped together and generate one product-level changelog draft."
     >
       {error && generationErrors[error] ? (
-        <div
-          role="alert"
-          className="mb-6 flex items-start gap-3 rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <p>
-            {errorRepository ? (
-              <span className="font-medium">
-                {errorRepository.owner}/{errorRepository.name}: {" "}
-              </span>
-            ) : null}
-            {generationErrors[error]}
-          </p>
-        </div>
+        <ToastFeedback
+          id={`new-release-error:${error}:${requestedRepositoryId ?? "all"}`}
+          title="Couldn’t generate release"
+          description={`${errorRepository ? `${errorRepository.owner}/${errorRepository.name}: ` : ""}${generationErrors[error]}`}
+          variant="error"
+          duration={7000}
+          clearQueryParams={["error"]}
+        />
       ) : null}
 
       {draftReleases.length > 0 ? (
-        <section className="mb-8 border-y border-border">
-          <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+        <section className="mb-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
             <div>
               <h2 className="text-sm font-semibold">Existing drafts</h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 Continue a draft or start with the repository changes below.
               </p>
             </div>
-            <p className="text-xs text-muted-foreground">
-              {draftReleases.length} open
-            </p>
+            <Link
+              href="/admin/releases?status=draft"
+              className="text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              {draftReleases.length} open · View all →
+            </Link>
           </div>
-          <ul className="divide-y divide-border border-t border-border/70">
+          <ul className="divide-y divide-border">
             {draftReleases.slice(0, 3).map((draft) => (
               <li key={draft.id}>
                 <Link
@@ -275,36 +316,16 @@ export default async function NewReleasePage({
           </DocumentNavigationLink>
         </section>
       ) : (
-        <ReleaseRangeForm
-          key={backlogs
-            .map(
-              ({ repository, summary }) =>
-                `${repository.id}:${repository.changelogCursorSha}:${summary?.headSha ?? "unavailable"}`,
-            )
-            .join("|")}
-          repositories={backlogs.map(
-            ({ repository, summary, commits, error: backlogError }) =>
-              ({
-                id: repository.id,
-                fullName: `${repository.owner}/${repository.name}`,
-                branch: repository.defaultBranch,
-                cursorSha: repository.changelogCursorSha,
-                cursorLabel: repository.changelogCursorLabel,
-                focused: focusedRepositoryId === repository.id,
-                error: backlogError,
-                summary: summary
-                  ? {
-                      status: summary.status,
-                      headSha: summary.headSha,
-                      generationHeadSha: summary.generationHeadSha,
-                      commitCount: summary.commitCount,
-                      behindBy: summary.behindBy,
-                    }
-                  : null,
-                commits,
-              }) satisfies ReleaseRangeFormRepository,
-          )}
-        />
+        <Suspense
+          fallback={
+            <ReleaseRangeSkeleton rowCount={connectedRepositories.length} />
+          }
+        >
+          <ReleaseRangeSection
+            connectedRepositories={connectedRepositories}
+            focusedRepositoryId={focusedRepositoryId}
+          />
+        </Suspense>
       )}
     </AdminShell>
   );

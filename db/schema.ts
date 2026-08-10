@@ -15,7 +15,12 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-export const releaseStatuses = ["draft", "published"] as const;
+export const releaseStatuses = [
+  "generating",
+  "generation_failed",
+  "draft",
+  "published",
+] as const;
 export type ReleaseStatus = (typeof releaseStatuses)[number];
 
 export const releaseSourceKinds = ["pull_request", "commit"] as const;
@@ -57,6 +62,59 @@ export const products = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [uniqueIndex("products_slug_unique").on(table.slug)],
+);
+
+export const productBranding = pgTable(
+  "product_branding",
+  {
+    productId: uuid("product_id")
+      .primaryKey()
+      .references(() => products.id, { onDelete: "cascade" }),
+    appName: text("app_name").notNull(),
+    companyName: text("company_name").notNull(),
+    companyLogoUrl: text("company_logo_url"),
+    changelogTitle: text("changelog_title").notNull(),
+    changelogDescription: text("changelog_description").notNull(),
+    companyWebsiteUrl: text("company_website_url"),
+    docsUrl: text("docs_url"),
+    githubUrl: text("github_url"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check(
+      "product_branding_app_name_check",
+      sql`char_length(btrim(${table.appName})) >= 1 and char_length(${table.appName}) <= 100`,
+    ),
+    check(
+      "product_branding_company_name_check",
+      sql`char_length(btrim(${table.companyName})) >= 1 and char_length(${table.companyName}) <= 100`,
+    ),
+    check(
+      "product_branding_company_logo_url_check",
+      sql`${table.companyLogoUrl} is null or (char_length(btrim(${table.companyLogoUrl})) >= 1 and char_length(${table.companyLogoUrl}) <= 2048)`,
+    ),
+    check(
+      "product_branding_changelog_title_check",
+      sql`char_length(btrim(${table.changelogTitle})) >= 1 and char_length(${table.changelogTitle}) <= 200`,
+    ),
+    check(
+      "product_branding_changelog_description_check",
+      sql`char_length(btrim(${table.changelogDescription})) >= 1 and char_length(${table.changelogDescription}) <= 2000`,
+    ),
+    check(
+      "product_branding_company_website_url_check",
+      sql`${table.companyWebsiteUrl} is null or (char_length(btrim(${table.companyWebsiteUrl})) >= 1 and char_length(${table.companyWebsiteUrl}) <= 2048)`,
+    ),
+    check(
+      "product_branding_docs_url_check",
+      sql`${table.docsUrl} is null or (char_length(btrim(${table.docsUrl})) >= 1 and char_length(${table.docsUrl}) <= 2048)`,
+    ),
+    check(
+      "product_branding_github_url_check",
+      sql`${table.githubUrl} is null or (char_length(btrim(${table.githubUrl})) >= 1 and char_length(${table.githubUrl}) <= 2048)`,
+    ),
+  ],
 );
 
 export const repositories = pgTable(
@@ -117,7 +175,7 @@ export const releases = pgTable(
   (table) => [
     check(
       "releases_status_check",
-      sql`${table.status} in ('draft', 'published')`,
+      sql`${table.status} in ('generating', 'generation_failed', 'draft', 'published')`,
     ),
     index("releases_product_id_idx").on(table.productId),
     index("releases_product_status_idx").on(table.productId, table.status),
@@ -295,11 +353,22 @@ export const releaseItemSources = pgTable(
   ],
 );
 
-export const productsRelations = relations(products, ({ many }) => ({
+export const productsRelations = relations(products, ({ one, many }) => ({
+  branding: one(productBranding),
   repositories: many(repositories),
   releases: many(releases),
   releaseVersionAliases: many(releaseRepositoryVersionAliases),
 }));
+
+export const productBrandingRelations = relations(
+  productBranding,
+  ({ one }) => ({
+    product: one(products, {
+      fields: [productBranding.productId],
+      references: [products.id],
+    }),
+  }),
+);
 
 export const repositoriesRelations = relations(
   repositories,
@@ -394,6 +463,8 @@ export const releaseItemSourcesRelations = relations(
 
 export type Product = typeof products.$inferSelect;
 export type NewProduct = typeof products.$inferInsert;
+export type ProductBranding = typeof productBranding.$inferSelect;
+export type NewProductBranding = typeof productBranding.$inferInsert;
 export type Repository = typeof repositories.$inferSelect;
 export type NewRepository = typeof repositories.$inferInsert;
 export type Release = typeof releases.$inferSelect;

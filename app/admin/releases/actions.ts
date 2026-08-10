@@ -20,15 +20,18 @@ import {
   releaseSources,
   repositories,
   type ReleaseItemCategory,
+  type ReleaseStatus,
 } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
 import { getGitHubApp } from "@/lib/github";
+import { getDefaultProduct } from "@/lib/products";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const NEW_ITEM_PATTERN =
   /^new:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+const RELEASE_DATE_PATTERN = /^[1-9]\d{3}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const MAX_TITLE_LENGTH = 160;
 const MAX_SUMMARY_LENGTH = 4_000;
 const MAX_ITEM_TITLE_LENGTH = 200;
@@ -38,6 +41,7 @@ const MAX_ITEMS = 60;
 export type ReleaseEditorActionState = {
   status: "idle" | "success" | "error";
   message: string | null;
+  updatedAt?: string;
 };
 
 type EditableItem = {
@@ -65,6 +69,7 @@ type PublishRange = {
 };
 
 class InvalidEditorInputError extends Error {}
+class ConcurrentEditorUpdateError extends Error {}
 class StaleDraftError extends Error {}
 class PublishGitHubUnavailableError extends Error {}
 
@@ -148,6 +153,32 @@ function readText(
   }
 
   return value.trim();
+}
+
+function readReleaseDate(formData: FormData) {
+  const value = formData.get("releaseDate");
+
+  if (typeof value !== "string") {
+    throw new InvalidEditorInputError("Invalid release date.");
+  }
+
+  const releaseDate = value.trim();
+
+  if (!releaseDate) {
+    return null;
+  }
+
+  const parsedDate = new Date(`${releaseDate}T00:00:00.000Z`);
+
+  if (
+    !RELEASE_DATE_PATTERN.test(releaseDate) ||
+    Number.isNaN(parsedDate.getTime()) ||
+    parsedDate.toISOString().slice(0, 10) !== releaseDate
+  ) {
+    throw new InvalidEditorInputError("Enter a valid release date.");
+  }
+
+  return releaseDate;
 }
 
 function parseItems(formData: FormData): EditableItem[] {
@@ -235,12 +266,16 @@ export async function updateReleaseAction(
   let title: string;
   let summary: string;
   let version: string;
+  let releaseDate: string | null;
+  let editorUpdatedAt: string;
   let items: EditableItem[];
 
   try {
     title = readText(formData, "title", MAX_TITLE_LENGTH);
     summary = readText(formData, "summary", MAX_SUMMARY_LENGTH);
     version = readText(formData, "version", 80);
+    releaseDate = readReleaseDate(formData);
+    editorUpdatedAt = readText(formData, "updatedAt", 64);
     items = parseItems(formData);
   } catch (error) {
     return {
@@ -264,35 +299,82 @@ export async function updateReleaseAction(
 
   if (
     intent === "publish" &&
-    (!version || !title || !summary || items.length === 0 ||
+    (!version || !title || !summary || !releaseDate || items.length === 0 ||
       items.some((item) => !item.title))
   ) {
     return {
       status: "error",
       message:
-        "Add a version, title, summary, and at least one fully titled item before publishing.",
+        "Add a version, release date, title, summary, and at least one fully titled item before publishing.",
     };
   }
 
   const db = getDb();
+  const product = await getDefaultProduct();
   let releaseRepositoryIds: string[] = [];
+  let releaseWasPublished = false;
+  const savedReleaseState: { updatedAt?: Date } = {};
 
   try {
-    await db.transaction(async (transaction) => {
+    const savedReleaseUpdatedAt = await db.transaction(async (transaction) => {
       const [release] = await transaction
         .select({
           id: releases.id,
           productId: releases.productId,
           status: releases.status,
+          version: releases.version,
+          updatedAt: releases.updatedAt,
         })
         .from(releases)
-        .where(eq(releases.id, releaseId))
+        .where(
+          and(
+            eq(releases.id, releaseId),
+            eq(releases.productId, product.id),
+          ),
+        )
+        .for("update")
         .limit(1);
 
-      if (!release || release.status !== "draft") {
+      if (!release) {
         throw new InvalidEditorInputError(
-          release ? "Published releases cannot be edited." : "Release not found.",
+          "Release not found.",
         );
+      }
+
+      if (release.status !== "draft" && release.status !== "published") {
+        throw new InvalidEditorInputError(
+          "This release is not ready to edit.",
+        );
+      }
+
+      if (release.updatedAt.toISOString() !== editorUpdatedAt) {
+        throw new ConcurrentEditorUpdateError();
+      }
+
+      releaseWasPublished = release.status === "published";
+
+      if (releaseWasPublished) {
+        if (intent === "publish") {
+          throw new InvalidEditorInputError("This release is already published.");
+        }
+
+        if (!release.version || version !== release.version) {
+          throw new InvalidEditorInputError(
+            "A published release version cannot be changed.",
+          );
+        }
+
+        if (
+          !title ||
+          !summary ||
+          !releaseDate ||
+          items.length === 0 ||
+          items.some((item) => !item.title)
+        ) {
+          throw new InvalidEditorInputError(
+            "Published releases need a release date, title, summary, and at least one fully titled item.",
+          );
+        }
       }
 
       if (version) {
@@ -332,9 +414,17 @@ export async function updateReleaseAction(
         );
       }
 
+      const updatedAt = new Date();
+
       await transaction
         .update(releases)
-        .set({ title, summary, version: version || null, updatedAt: new Date() })
+        .set({
+          title,
+          summary,
+          version: version || null,
+          releaseDate,
+          updatedAt,
+        })
         .where(eq(releases.id, releaseId));
 
       const retainedItemIds = items
@@ -415,7 +505,17 @@ export async function updateReleaseAction(
             );
         }
       }
+
+      releaseRepositoryIds = (
+        await transaction
+          .select({ repositoryId: releaseRepositoryRanges.repositoryId })
+          .from(releaseRepositoryRanges)
+          .where(eq(releaseRepositoryRanges.releaseId, releaseId))
+      ).map((range) => range.repositoryId);
+
+      return updatedAt;
     });
+    savedReleaseState.updatedAt = savedReleaseUpdatedAt;
 
     if (intent === "publish") {
       const [releaseForVerification] = await db
@@ -423,9 +523,15 @@ export async function updateReleaseAction(
           id: releases.id,
           productId: releases.productId,
           status: releases.status,
+          updatedAt: releases.updatedAt,
         })
         .from(releases)
-        .where(eq(releases.id, releaseId))
+        .where(
+          and(
+            eq(releases.id, releaseId),
+            eq(releases.productId, product.id),
+          ),
+        )
         .limit(1);
       const rangesForVerification: PublishRange[] = await db
         .select({
@@ -453,9 +559,11 @@ export async function updateReleaseAction(
 
       if (
         !releaseForVerification ||
-        releaseForVerification.status !== "draft"
+        releaseForVerification.status !== "draft" ||
+        releaseForVerification.updatedAt.getTime() !==
+          savedReleaseUpdatedAt.getTime()
       ) {
-        throw new InvalidEditorInputError("This release is no longer a draft.");
+        throw new ConcurrentEditorUpdateError();
       }
 
       if (
@@ -483,14 +591,24 @@ export async function updateReleaseAction(
             id: releases.id,
             productId: releases.productId,
             status: releases.status,
+            updatedAt: releases.updatedAt,
           })
           .from(releases)
-          .where(eq(releases.id, releaseId))
+          .where(
+            and(
+              eq(releases.id, releaseId),
+              eq(releases.productId, product.id),
+            ),
+          )
           .for("update")
           .limit(1);
 
-        if (!release || release.status !== "draft") {
-          throw new InvalidEditorInputError("This release is no longer a draft.");
+        if (
+          !release ||
+          release.status !== "draft" ||
+          release.updatedAt.getTime() !== savedReleaseUpdatedAt.getTime()
+        ) {
+          throw new ConcurrentEditorUpdateError();
         }
 
         const ranges: PublishRange[] = await transaction
@@ -548,13 +666,14 @@ export async function updateReleaseAction(
         }
 
         const publishedAt = new Date();
+        const publishedDate = publishedAt.toISOString().slice(0, 10);
 
         await transaction
           .update(releases)
           .set({
             status: "published",
             publishedAt,
-            releaseDate: publishedAt.toISOString().slice(0, 10),
+            releaseDate: releaseDate ?? publishedDate,
             updatedAt: publishedAt,
           })
           .where(eq(releases.id, releaseId));
@@ -595,17 +714,29 @@ export async function updateReleaseAction(
           ? "This draft no longer matches one of its repository cursors or tracked branch histories. Your edits were saved, but the draft cannot be published. Generate a fresh draft from the current cursors."
           : error instanceof PublishGitHubUnavailableError
             ? "Your edits were saved, but Bump could not verify every tracked branch on GitHub. Try publishing again when GitHub is available."
+          : error instanceof ConcurrentEditorUpdateError
+            ? "This release changed in another tab. Refresh the page before saving again."
           : error instanceof InvalidEditorInputError
             ? error.message
             : "The release could not be saved. Try again.",
+      updatedAt:
+        error instanceof ConcurrentEditorUpdateError
+          ? undefined
+          : savedReleaseState.updatedAt?.toISOString(),
     };
   }
 
   revalidatePath("/");
   revalidatePath("/feed.xml");
+  revalidatePath("/api/releases");
   revalidatePath("/admin");
   revalidatePath("/admin/new");
+  revalidatePath("/admin/releases");
   revalidatePath(`/admin/releases/${releaseId}`);
+
+  if ((releaseWasPublished || intent === "publish") && version) {
+    revalidatePath(publicReleasePath(version));
+  }
 
   for (const repositoryId of releaseRepositoryIds) {
     revalidatePath(`/admin/repositories/${repositoryId}`);
@@ -616,4 +747,93 @@ export async function updateReleaseAction(
   }
 
   redirect(`/admin/releases/${releaseId}?saved=1`);
+}
+
+export async function deleteReleaseAction(releaseId: string) {
+  await requireAdminSession();
+
+  if (!UUID_PATTERN.test(releaseId)) {
+    redirect("/admin/releases?error=delete_failed");
+  }
+
+  const db = getDb();
+  const product = await getDefaultProduct();
+  let deletedRelease:
+    | { status: ReleaseStatus; version: string | null; title: string | null }
+    | undefined;
+  let repositoryIds: string[] = [];
+
+  await db.transaction(async (transaction) => {
+    const [release] = await transaction
+      .select({
+        id: releases.id,
+        status: releases.status,
+        version: releases.version,
+        title: releases.title,
+      })
+      .from(releases)
+      .where(
+        and(
+          eq(releases.id, releaseId),
+          eq(releases.productId, product.id),
+        ),
+      )
+      .for("update")
+      .limit(1);
+
+    if (!release) {
+      return;
+    }
+
+    if (release.status === "generating") {
+      return;
+    }
+
+    repositoryIds = (
+      await transaction
+        .select({ repositoryId: releaseRepositoryRanges.repositoryId })
+        .from(releaseRepositoryRanges)
+        .where(eq(releaseRepositoryRanges.releaseId, release.id))
+        .orderBy(asc(releaseRepositoryRanges.repositoryId))
+    ).map((range) => range.repositoryId);
+
+    const [deleted] = await transaction
+      .delete(releases)
+      .where(
+        and(
+          eq(releases.id, release.id),
+          eq(releases.productId, product.id),
+        ),
+      )
+      .returning({
+        status: releases.status,
+        version: releases.version,
+        title: releases.title,
+      });
+
+    deletedRelease = deleted;
+  });
+
+  if (!deletedRelease) {
+    redirect("/admin/releases?error=delete_failed");
+  }
+
+  revalidatePath("/");
+  revalidatePath("/feed.xml");
+  revalidatePath("/api/releases");
+  revalidatePath("/admin");
+  revalidatePath("/admin/new");
+  revalidatePath("/admin/releases");
+  revalidatePath(`/admin/releases/${releaseId}`);
+
+  if (deletedRelease.status === "published" && deletedRelease.version) {
+    revalidatePath(publicReleasePath(deletedRelease.version));
+  }
+
+  for (const repositoryId of repositoryIds) {
+    revalidatePath(`/admin/repositories/${repositoryId}`);
+  }
+
+  const label = deletedRelease.version ?? deletedRelease.title ?? "Draft release";
+  redirect(`/admin/releases?deleted=${encodeURIComponent(label)}`);
 }

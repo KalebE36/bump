@@ -1,4 +1,4 @@
-import { publicConfig } from "@/lib/public-config";
+import { getBranding } from "@/lib/branding";
 import { getPublishedReleasesPage } from "@/lib/releases";
 import { InfiniteReleaseList } from "./_components/infinite-release-list";
 import { PublicFooter } from "./_components/public-footer";
@@ -7,7 +7,10 @@ import { PublicHeader } from "./_components/public-header";
 export const dynamic = "force-dynamic";
 
 export default async function ChangelogPage() {
-  const initialPage = await getPublishedReleasesPage();
+  const [initialPage, branding] = await Promise.all([
+    getPublishedReleasesPage(),
+    getBranding(),
+  ]);
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -15,10 +18,10 @@ export default async function ChangelogPage() {
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-12 sm:px-6 sm:py-16">
         <header className="border-b border-border pb-10">
           <h1 className="text-4xl font-semibold tracking-tight">
-            {publicConfig.changelogTitle}
+            {branding.changelogTitle}
           </h1>
           <p className="mt-3 text-muted-foreground">
-            {publicConfig.changelogDescription}
+            {branding.changelogDescription}
           </p>
         </header>
 

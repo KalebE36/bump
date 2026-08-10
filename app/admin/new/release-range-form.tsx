@@ -173,7 +173,7 @@ export function ReleaseRangeForm({
     <form action={generateReleaseAction}>
       <section
         aria-labelledby="repository-changes-heading"
-        className="flex flex-col gap-3 border-y border-border py-5 sm:flex-row sm:items-end sm:justify-between"
+        className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between"
       >
         <div>
           <h2 id="repository-changes-heading" className="text-base font-semibold">
@@ -192,7 +192,7 @@ export function ReleaseRangeForm({
         </p>
       </section>
 
-      <div className="divide-y divide-border border-b border-border">
+      <div className="divide-y divide-border">
         {repositories.map((repository) => {
           const selection = selections[repository.id];
           const summary = repository.summary;
@@ -280,7 +280,7 @@ export function ReleaseRangeForm({
                         >
                           {repository.fullName}
                         </label>
-                        {isUpToDate ? (
+                        {isUpToDate && !included ? (
                           <Badge variant="secondary">
                             <CircleCheck data-icon="inline-start" />
                             Up to date
@@ -289,10 +289,8 @@ export function ReleaseRangeForm({
                         {repository.error ? (
                           <Badge variant="destructive">Needs attention</Badge>
                         ) : null}
-                        {canGenerate && !included ? (
-                          <Badge variant="outline">
-                            {isHistorical ? "History available" : "Not included"}
-                          </Badge>
+                        {canGenerate && !included && !isHistorical ? (
+                          <Badge variant="outline">Not included</Badge>
                         ) : null}
                         {isHistorical && included ? (
                           <Badge variant="outline">Historical</Badge>
@@ -331,9 +329,7 @@ export function ReleaseRangeForm({
                               ? `Checkpoint through ${selectedHead?.shortSha ?? selectedHeadSha.slice(0, 7)}; later commits stay pending.`
                               : `Through ${selectedHead?.shortSha ?? selectedHeadSha.slice(0, 7)} on ${repository.branch}.`}
                         </p>
-                      ) : (
-                        null
-                      )}
+                      ) : null}
                       {repository.error === "history_diverged" && summary ? (
                         <p className="mt-3 text-sm text-destructive">
                           The saved cursor and branch history have diverged ({summary.behindBy}{" "}
@@ -401,68 +397,62 @@ export function ReleaseRangeForm({
                           ) : null}
                         </div>
                         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                        <label className="grid gap-1.5 text-sm font-medium">
-                          Changes after
-                          <select
-                            name={`baseSha:${repository.id}`}
-                            value={selectedBaseSha}
-                            onChange={(event) =>
-                              updateSelection(repository.id, (current) => ({
-                                ...current,
-                                baseSha: event.target.value,
-                              }))
-                            }
-                            className={selectClassName()}
-                          >
-                            {!isHistorical ? (
-                              <option value={repository.cursorSha}>
-                                {repository.cursorSha.slice(0, 7)} · Saved cursor
-                                {repository.cursorLabel
-                                  ? ` · ${repository.cursorLabel}`
-                                  : ""}
-                              </option>
-                            ) : null}
-                            {repository.commits
-                              .slice(0, isHistorical ? -1 : undefined)
-                              .map((commit) => (
-                              <option
-                                key={commit.sha}
-                                value={commit.sha}
-                              >
-                                {commitOptionLabel(commit)}
-                              </option>
-                              ))}
-                          </select>
-                        </label>
+                          <label className="grid gap-1.5 text-sm font-medium">
+                            Changes after
+                            <select
+                              name={`baseSha:${repository.id}`}
+                              value={selectedBaseSha}
+                              onChange={(event) =>
+                                updateSelection(repository.id, (current) => ({
+                                  ...current,
+                                  baseSha: event.target.value,
+                                }))
+                              }
+                              className={selectClassName()}
+                            >
+                              {!isHistorical ? (
+                                <option value={repository.cursorSha}>
+                                  {repository.cursorSha.slice(0, 7)} · Saved cursor
+                                  {repository.cursorLabel
+                                    ? ` · ${repository.cursorLabel}`
+                                    : ""}
+                                </option>
+                              ) : null}
+                              {repository.commits
+                                .slice(0, isHistorical ? -1 : undefined)
+                                .map((commit) => (
+                                  <option key={commit.sha} value={commit.sha}>
+                                    {commitOptionLabel(commit)}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
 
-                        <label className="grid gap-1.5 text-sm font-medium">
-                          Through (included)
-                          <select
-                            name={`headSha:${repository.id}`}
-                            value={selectedHeadSha}
-                            onChange={(event) =>
-                              updateSelection(repository.id, (current) => ({
-                                ...current,
-                                headSha: event.target.value,
-                              }))
-                            }
-                            className={selectClassName()}
-                          >
-                            {repository.commits.map((commit) => (
-                              <option
-                                key={commit.sha}
-                                value={commit.sha}
-                              >
-                                {commitOptionLabel(commit)}
-                                {commit.sha === summary?.generationHeadSha
-                                  ? summary.generationHeadSha === summary.headSha
-                                    ? " · Branch HEAD"
-                                    : " · Recommended checkpoint"
-                                  : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                          <label className="grid gap-1.5 text-sm font-medium">
+                            Through (included)
+                            <select
+                              name={`headSha:${repository.id}`}
+                              value={selectedHeadSha}
+                              onChange={(event) =>
+                                updateSelection(repository.id, (current) => ({
+                                  ...current,
+                                  headSha: event.target.value,
+                                }))
+                              }
+                              className={selectClassName()}
+                            >
+                              {repository.commits.map((commit) => (
+                                <option key={commit.sha} value={commit.sha}>
+                                  {commitOptionLabel(commit)}
+                                  {commit.sha === summary?.generationHeadSha
+                                    ? summary.generationHeadSha === summary.headSha
+                                      ? " · Branch HEAD"
+                                      : " · Recommended checkpoint"
+                                    : ""}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
                         </div>
                         <p
                           id={rangeDescriptionId}

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, isNotNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, lt, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   releaseItems,
@@ -18,8 +18,16 @@ export const PUBLISHED_RELEASE_PAGE_SIZE = 10;
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RELEASE_DATE_PATTERN =
+  /^[1-9]\d{3}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+
+const effectiveReleaseDate = sql<string>`coalesce(
+  ${releases.releaseDate},
+  (${releases.publishedAt} at time zone 'UTC')::date
+)`;
 
 type ReleaseCursor = {
+  releaseDate: string;
   publishedAt: string;
   id: string;
 };
@@ -29,6 +37,7 @@ type PublishedReleaseRow = {
   version: string | null;
   title: string | null;
   summary: string | null;
+  releaseDate: string | null;
   publishedAt: Date | null;
   items: Array<{
     id: string;
@@ -59,16 +68,22 @@ function decodeCursor(value: string): ReleaseCursor {
     const cursor = JSON.parse(
       Buffer.from(value, "base64url").toString("utf8"),
     ) as Partial<ReleaseCursor>;
+    const releaseDate = cursor.releaseDate ?? "";
     const publishedAt = new Date(cursor.publishedAt ?? "");
+    const parsedReleaseDate = new Date(`${releaseDate}T00:00:00.000Z`);
 
     if (
       !UUID_PATTERN.test(cursor.id ?? "") ||
+      !RELEASE_DATE_PATTERN.test(releaseDate) ||
+      Number.isNaN(parsedReleaseDate.getTime()) ||
+      parsedReleaseDate.toISOString().slice(0, 10) !== releaseDate ||
       Number.isNaN(publishedAt.getTime())
     ) {
       throw new InvalidReleaseCursorError();
     }
 
     return {
+      releaseDate,
       publishedAt: publishedAt.toISOString(),
       id: cursor.id!,
     };
@@ -83,13 +98,15 @@ function decodeCursor(value: string): ReleaseCursor {
 
 function toPublicRelease(release: PublishedReleaseRow): ChangelogRelease {
   const version = release.version!;
+  const publishedAt = release.publishedAt!.toISOString();
 
   return {
     id: release.id,
     version,
     title: release.title ?? `Release ${version}`,
     description: release.summary ?? `See what's new in ${version}.`,
-    publishedAt: release.publishedAt!.toISOString(),
+    releaseDate: release.releaseDate ?? publishedAt.slice(0, 10),
+    publishedAt,
     href: `/releases/${encodeURIComponent(version)}`,
     items: release.items.map((item) => ({
       id: item.id,
@@ -106,14 +123,20 @@ export async function getPublishedReleasesPage(
 ): Promise<ChangelogReleasePage> {
   const product = await getDefaultProduct();
   const cursor = cursorValue ? decodeCursor(cursorValue) : null;
-  const cursorDate = cursor ? new Date(cursor.publishedAt) : null;
+  const cursorPublishedAt = cursor ? new Date(cursor.publishedAt) : null;
   const cursorFilter =
-    cursor && cursorDate
+    cursor && cursorPublishedAt
       ? or(
-          lt(releases.publishedAt, cursorDate),
+          lt(effectiveReleaseDate, cursor.releaseDate),
           and(
-            eq(releases.publishedAt, cursorDate),
-            lt(releases.id, cursor.id),
+            eq(effectiveReleaseDate, cursor.releaseDate),
+            or(
+              lt(releases.publishedAt, cursorPublishedAt),
+              and(
+                eq(releases.publishedAt, cursorPublishedAt),
+                lt(releases.id, cursor.id),
+              ),
+            ),
           ),
         )
       : undefined;
@@ -125,13 +148,18 @@ export async function getPublishedReleasesPage(
       isNotNull(releases.publishedAt),
       cursorFilter,
     ),
-    orderBy: [desc(releases.publishedAt), desc(releases.id)],
+    orderBy: [
+      desc(effectiveReleaseDate),
+      desc(releases.publishedAt),
+      desc(releases.id),
+    ],
     limit: PUBLISHED_RELEASE_PAGE_SIZE + 1,
     columns: {
       id: true,
       version: true,
       summary: true,
       title: true,
+      releaseDate: true,
       publishedAt: true,
     },
     with: {
@@ -155,6 +183,9 @@ export async function getPublishedReleasesPage(
     nextCursor:
       rows.length > PUBLISHED_RELEASE_PAGE_SIZE && lastRelease
         ? encodeCursor({
+            releaseDate:
+              lastRelease.releaseDate ??
+              lastRelease.publishedAt!.toISOString().slice(0, 10),
             publishedAt: lastRelease.publishedAt!.toISOString(),
             id: lastRelease.id,
           })
@@ -181,6 +212,7 @@ export async function getPublishedRelease({
       version: true,
       title: true,
       summary: true,
+      releaseDate: true,
       publishedAt: true,
     },
     with: {

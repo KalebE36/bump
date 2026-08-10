@@ -353,6 +353,21 @@ function cleanText(value: string) {
   return result.join("").trim();
 }
 
+function toRepositoryRangeCommit(
+  commit: GitHubRangeCommit,
+): RepositoryRangeCommit {
+  const message = cleanText(commit.commit.message);
+  const subject = message.split("\n", 1)[0].slice(0, 160);
+
+  return {
+    sha: commit.sha,
+    shortSha: commit.sha.slice(0, 7),
+    subject: subject || commit.sha.slice(0, 7),
+    committedAt:
+      commit.commit.committer?.date ?? commit.commit.author?.date ?? null,
+  };
+}
+
 function boundedText(value: string | null | undefined, maximumChars: number) {
   if (!value) {
     return { value: null, truncated: false };
@@ -555,36 +570,27 @@ async function collectComparisonSummary({
   }
 
   if (firstPage.data.status === "identical") {
-    const recentCommits: GitHubRepositoryCommit[] = [];
-    const pageCount = Math.ceil(
-      MAX_HISTORICAL_RANGE_COMMITS / COMPARE_PAGE_SIZE,
-    );
-
-    for (let page = 1; page <= pageCount; page += 1) {
-      const response = await octokit.rest.repos.listCommits({
-        owner,
-        repo,
-        sha: headSha,
-        per_page: COMPARE_PAGE_SIZE,
-        page,
-      });
-      const remainingCommitCount =
-        MAX_HISTORICAL_RANGE_COMMITS - recentCommits.length;
-      recentCommits.push(...response.data.slice(0, remainingCommitCount));
-
-      if (
-        response.data.length < COMPARE_PAGE_SIZE ||
-        recentCommits.length === MAX_HISTORICAL_RANGE_COMMITS
-      ) {
-        break;
-      }
-    }
+    const recentCommits = await collectHistoricalRangeCommits({
+      octokit,
+      owner,
+      repo,
+      headSha,
+    });
 
     return {
       response: firstPage.data,
       commitCount: firstPage.data.total_commits,
       generationHeadSha: headSha,
-      commits: recentCommits.reverse(),
+      commits: recentCommits,
+    };
+  }
+
+  if (firstPage.data.status !== "ahead") {
+    return {
+      response: firstPage.data,
+      commitCount: firstPage.data.total_commits,
+      generationHeadSha: headSha,
+      commits: [],
     };
   }
 
@@ -626,6 +632,51 @@ async function collectComparisonSummary({
     generationHeadSha,
     commits,
   };
+}
+
+async function collectHistoricalRangeCommits({
+  octokit,
+  owner,
+  repo,
+  headSha,
+}: {
+  octokit: InstallationOctokit;
+  owner: string;
+  repo: string;
+  headSha: string;
+}) {
+  const pageCount = Math.ceil(
+    MAX_HISTORICAL_RANGE_COMMITS / COMPARE_PAGE_SIZE,
+  );
+  const firstPage = await octokit.rest.repos.listCommits({
+    owner,
+    repo,
+    sha: headSha,
+    per_page: COMPARE_PAGE_SIZE,
+    page: 1,
+  });
+
+  if (firstPage.data.length < COMPARE_PAGE_SIZE) {
+    return [...firstPage.data].reverse();
+  }
+
+  const remainingPages = await mapWithConcurrency(
+    Array.from({ length: pageCount - 1 }, (_, index) => index + 2),
+    pageCount - 1,
+    async (page) =>
+      octokit.rest.repos.listCommits({
+        owner,
+        repo,
+        sha: headSha,
+        per_page: COMPARE_PAGE_SIZE,
+        page,
+      }),
+  );
+
+  return [firstPage.data, ...remainingPages.map((page) => page.data)]
+    .flat()
+    .slice(0, MAX_HISTORICAL_RANGE_COMMITS)
+    .reverse();
 }
 
 async function collectPullRequestAssociations({
@@ -831,6 +882,36 @@ export async function getRepositoryCommitSummary({
   });
   const headSha = branchResponse.data.commit.sha;
   assertSha(headSha, "headSha");
+
+  if (
+    includeRangeCommits &&
+    baseSha.toLowerCase() === headSha.toLowerCase()
+  ) {
+    const historicalCommits = await collectHistoricalRangeCommits({
+      octokit,
+      owner,
+      repo,
+      headSha,
+    });
+
+    return {
+      repository: { installationId, owner, name: repo, branch },
+      baseSha,
+      headSha,
+      generationHeadSha: headSha,
+      mergeBaseSha: headSha,
+      status: "identical",
+      aheadBy: 0,
+      behindBy: 0,
+      commitCount: 0,
+      pullRequestCount: null,
+      changedFileCount: 0,
+      comparisonFilesComplete: true,
+      url: `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${baseSha}...${headSha}`,
+      rangeCommits: historicalCommits.map(toRepositoryRangeCommit),
+    };
+  }
+
   const comparison = await collectComparisonSummary({
     octokit,
     owner,
@@ -856,18 +937,7 @@ export async function getRepositoryCommitSummary({
     comparisonFilesComplete:
       changedFileCount < GITHUB_COMPARISON_FILE_LIMIT,
     url: comparison.response.html_url,
-    rangeCommits: comparison.commits.map((commit) => {
-      const message = cleanText(commit.commit.message);
-      const subject = message.split("\n", 1)[0].slice(0, 160);
-
-      return {
-        sha: commit.sha,
-        shortSha: commit.sha.slice(0, 7),
-        subject: subject || commit.sha.slice(0, 7),
-        committedAt:
-          commit.commit.committer?.date ?? commit.commit.author?.date ?? null,
-      };
-    }),
+    rangeCommits: comparison.commits.map(toRepositoryRangeCommit),
   };
 }
 

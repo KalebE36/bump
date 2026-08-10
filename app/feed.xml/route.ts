@@ -1,3 +1,4 @@
+import { getBranding } from "@/lib/branding";
 import { publicConfig } from "@/lib/public-config";
 import { getPublishedReleasesPage } from "@/lib/releases";
 
@@ -18,7 +19,10 @@ function escapeXml(value: string) {
 }
 
 export async function GET() {
-  const { releases } = await getPublishedReleasesPage();
+  const [{ releases }, branding] = await Promise.all([
+    getPublishedReleasesPage(),
+    getBranding(),
+  ]);
   const items = releases
     .map((release) => {
       const link = new URL(release.href ?? "/", publicConfig.appUrl).toString();
@@ -36,8 +40,8 @@ export async function GET() {
   const rss = `<?xml version="1.0" encoding="UTF-8" ?>
 <rss version="2.0">
   <channel>
-    <title>${escapeXml(publicConfig.changelogTitle)}</title>
-    <description>${escapeXml(publicConfig.changelogDescription)}</description>
+    <title>${escapeXml(branding.changelogTitle)}</title>
+    <description>${escapeXml(branding.changelogDescription)}</description>
     <link>${escapeXml(publicConfig.appUrl)}</link>
     <language>en-us</language>
     ${items}

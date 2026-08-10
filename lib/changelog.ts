@@ -25,6 +25,7 @@ export type ChangelogRelease = {
   version: string;
   title: string;
   description: string;
+  releaseDate: string;
   publishedAt: string;
   href?: string;
   items: ChangelogItem[];

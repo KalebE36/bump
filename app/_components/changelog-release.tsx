@@ -89,10 +89,12 @@ export function ChangelogRelease({
     <article className="grid gap-8 pb-20 sm:pb-24 lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-12">
       <div className="sticky top-14 z-[5] -mx-4 flex self-start items-center gap-3 border-b border-border/70 bg-background/95 px-4 py-3 backdrop-blur-sm supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6 lg:top-20 lg:mx-0 lg:block lg:border-0 lg:bg-transparent lg:px-0 lg:py-1 lg:backdrop-blur-none">
         <time
-          dateTime={release.publishedAt}
+          dateTime={release.releaseDate}
           className="block text-sm text-muted-foreground"
         >
-          {publishedDateFormatter.format(new Date(release.publishedAt))}
+          {publishedDateFormatter.format(
+            new Date(`${release.releaseDate}T00:00:00.000Z`),
+          )}
         </time>
         <div className="flex items-center gap-2 lg:mt-2">
           <p className="font-mono text-sm font-medium text-foreground">

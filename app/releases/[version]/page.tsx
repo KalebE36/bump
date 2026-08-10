@@ -5,7 +5,7 @@ import { cache } from "react";
 import { ChangelogRelease } from "@/app/_components/changelog-release";
 import { PublicFooter } from "@/app/_components/public-footer";
 import { PublicHeader } from "@/app/_components/public-header";
-import { publicConfig } from "@/lib/public-config";
+import { getBranding } from "@/lib/branding";
 import { getPublishedRelease } from "@/lib/releases";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +34,10 @@ export async function generateMetadata({
 
 export default async function ReleasePage({ params }: ReleasePageProps) {
   const { version } = await params;
-  const release = await findRelease(version);
+  const [release, branding] = await Promise.all([
+    findRelease(version),
+    getBranding(),
+  ]);
 
   if (!release) {
     notFound();
@@ -48,7 +51,7 @@ export default async function ReleasePage({ params }: ReleasePageProps) {
           href="/"
           className="text-sm text-muted-foreground hover:text-foreground"
         >
-          ← {publicConfig.changelogTitle}
+          ← {branding.changelogTitle}
         </Link>
         <section
           aria-label={`${release.version} release notes`}

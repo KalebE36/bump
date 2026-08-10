@@ -1,0 +1,166 @@
+.artwork {
+  position: relative;
+  display: grid;
+  width: min(100%, 17rem);
+  min-height: 16rem;
+  place-items: center;
+}
+
+.backSheet,
+.sheet {
+  position: absolute;
+  width: 10.5rem;
+  height: 13.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.backSheet {
+  background: var(--muted);
+  opacity: 0.72;
+  transform: translate(0.7rem, -0.45rem) rotate(3deg);
+  animation: slide-back-sheet 4.2s ease-in-out infinite;
+}
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  overflow: hidden;
+  padding: 1.25rem;
+  background: var(--background);
+  box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 7%);
+  animation: settle-sheet 4.2s ease-in-out infinite;
+}
+
+.block {
+  flex: none;
+  border-radius: calc(var(--radius) * 0.6);
+  background: var(--muted);
+  opacity: 0;
+  transform: translateX(1.4rem);
+  animation: assemble-block 4.2s ease-in-out infinite;
+}
+
+.titleBlock {
+  width: 58%;
+  height: 0.8rem;
+  animation-delay: 80ms;
+}
+
+.summaryBlock {
+  width: 86%;
+  height: 2.5rem;
+  animation-delay: 230ms;
+}
+
+.lineBlock {
+  width: 100%;
+  height: 0.55rem;
+  animation-delay: 380ms;
+}
+
+.shortLineBlock {
+  width: 72%;
+  height: 0.55rem;
+  animation-delay: 530ms;
+}
+
+.itemBlock {
+  width: 100%;
+  height: 3.1rem;
+  margin-top: 0.15rem;
+  animation-delay: 680ms;
+}
+
+.footerBlock {
+  width: 44%;
+  height: 0.55rem;
+  animation-delay: 830ms;
+}
+
+.artwork[data-active="false"] .backSheet,
+.artwork[data-active="false"] .sheet,
+.artwork[data-active="false"] .block {
+  animation: none;
+}
+
+.artwork[data-active="false"] .backSheet {
+  transform: translate(0.7rem, -0.45rem) rotate(3deg);
+}
+
+.artwork[data-active="false"] .sheet {
+  transform: translate(0, 0);
+}
+
+.artwork[data-active="false"] .block {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+@keyframes slide-back-sheet {
+  0%,
+  12%,
+  100% {
+    transform: translate(1.15rem, -0.25rem) rotate(4deg);
+  }
+
+  28%,
+  82% {
+    transform: translate(0.7rem, -0.45rem) rotate(3deg);
+  }
+}
+
+@keyframes settle-sheet {
+  0%,
+  10%,
+  100% {
+    transform: translate(-0.8rem, 0.45rem);
+  }
+
+  25%,
+  84% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes assemble-block {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translateX(1.4rem);
+  }
+
+  25%,
+  82% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+
+  96%,
+  100% {
+    opacity: 0;
+    transform: translateX(-0.35rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backSheet,
+  .sheet,
+  .block {
+    animation: none;
+  }
+
+  .backSheet {
+    transform: translate(0.7rem, -0.45rem) rotate(3deg);
+  }
+
+  .sheet {
+    transform: translate(0, 0);
+  }
+
+  .block {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}

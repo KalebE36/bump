@@ -206,7 +206,7 @@ describe("Bump MCP route", () => {
     ).toContain("www-authenticate");
   });
 
-  it("advertises the complete changelog tool surface", async () => {
+  it("advertises the complete administration tool surface", async () => {
     const response = await POST(
       mcpRequest({
         jsonrpc: "2.0",
@@ -219,6 +219,7 @@ describe("Bump MCP route", () => {
     const result = message.result as {
       tools: Array<{
         name: string;
+        inputSchema?: { required?: string[] };
         annotations?: {
           readOnlyHint?: boolean;
           destructiveHint?: boolean;
@@ -227,14 +228,33 @@ describe("Bump MCP route", () => {
     };
 
     expect(response.status).toBe(200);
-    expect(result.tools.map((tool) => tool.name).sort()).toEqual([
-      "create_changelog",
-      "delete_changelog",
-      "get_changelog",
-      "list_changelogs",
-      "publish_changelog",
-      "update_changelog",
-    ]);
+    expect(result.tools.map((tool) => tool.name).sort()).toEqual(
+      [
+        "connect_github_repository",
+        "create_changelog",
+        "delete_changelog",
+        "disconnect_repository",
+        "generate_changelog",
+        "get_changelog",
+        "get_changelog_generation",
+        "get_product_settings",
+        "get_repository",
+        "get_repository_backlog",
+        "list_changelog_candidates",
+        "list_changelogs",
+        "list_github_installation_repositories",
+        "list_github_installations",
+        "list_repositories",
+        "list_repository_branches",
+        "move_repository_cursor",
+        "publish_changelog",
+        "resolve_repository_ref",
+        "set_repository_branch",
+        "start_github_connection",
+        "update_changelog",
+        "update_product_settings",
+      ].sort(),
+    );
     expect(
       result.tools.find((tool) => tool.name === "list_changelogs")
         ?.annotations,
@@ -247,5 +267,44 @@ describe("Bump MCP route", () => {
       result.tools.find((tool) => tool.name === "delete_changelog")
         ?.annotations,
     ).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(
+      result.tools.find((tool) => tool.name === "resolve_repository_ref")
+        ?.annotations,
+    ).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(
+      result.tools.find((tool) => tool.name === "move_repository_cursor")
+        ?.annotations,
+    ).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(
+      result.tools.find((tool) => tool.name === "set_repository_branch")
+        ?.annotations,
+    ).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(
+      result.tools.find((tool) => tool.name === "generate_changelog")
+        ?.annotations,
+    ).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(
+      result.tools.find((tool) => tool.name === "update_product_settings")
+        ?.annotations,
+    ).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    for (const toolName of [
+      "delete_changelog",
+      "connect_github_repository",
+      "disconnect_repository",
+      "generate_changelog",
+      "move_repository_cursor",
+      "publish_changelog",
+      "set_repository_branch",
+    ]) {
+      expect(
+        result.tools.find((tool) => tool.name === toolName)?.inputSchema
+          ?.required,
+      ).toContain("confirm");
+    }
+    expect(
+      result.tools.find(
+        (tool) => tool.name === "get_changelog_generation",
+      )?.annotations,
+    ).toMatchObject({ readOnlyHint: false, destructiveHint: false });
   });
 });

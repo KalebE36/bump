@@ -35,7 +35,7 @@ const mcpHandler = createMcpHandler(
       },
       {
         instructions:
-          "Manage the configured product's changelog. Read a changelog immediately before updating, publishing, or deleting it; pass its updatedAt value as expectedUpdatedAt. Publishing and deleting require explicit confirmation.",
+          "Manage the configured product's changelogs, connected GitHub repositories, changelog cursors, and public product settings. Read a changelog, repository, or product settings immediately before mutating it and pass its updatedAt value as expectedUpdatedAt. Destructive cursor, branch, disconnect, publish, and delete operations require explicit confirmation. Use list_changelog_candidates before starting asynchronous AI generation, then poll get_changelog_generation.",
       },
     );
 

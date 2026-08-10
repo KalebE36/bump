@@ -1,180 +1,61 @@
 # Bump
 
-Bump is a self-hosted product changelog generator built with Next.js,
-PostgreSQL, and Drizzle ORM. It turns shipped work from one or more GitHub
-repositories into one clear, customer-facing changelog.
+Bump is a self-hosted product changelog. Connect one or more GitHub
+repositories, turn shipped work into editable AI-generated release notes, and
+publish a clean public changelog. Bump also includes an authenticated MCP
+server so agents can manage the same workflow.
 
-## Product principles
+## Two-minute setup with Docker
 
-- **Simple by default.** Bump favors a clean, Vercel/Cursor-inspired style that
-  is easy to use, scan, and read.
-- **Powerful when needed.** Admin and developer tools expose repository ranges,
-  source evidence, editable AI-generated drafts, migrations, and direct database
-  inspection so you can bend Bump to your will.
-- **Product-centered, not repository-centered.** Repositories are evidence
-  sources for one product changelog; a single release can include work from any
-  combination of connected repositories.
-- **Predictable release notes.** Bump follows the release-note taxonomy from
-  [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/): Added,
-  Changed, Deprecated, Removed, Fixed, and Security.
-
-## Run locally
-
-### Prerequisites
-
-- Node.js 24
-- pnpm 11.20.0
-- Docker with Docker Compose
-- A GitHub account that can create and install a GitHub App
-- An [OpenAI API key](https://platform.openai.com/api-keys)
-
-### 1. Install Bump
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or
+Docker Engine with Compose), Git, OpenSSL, curl, and a Bash shell. On Windows,
+run the commands from WSL or Git Bash.
 
 ```bash
 git clone https://github.com/AlexanderWangY/bump.git
 cd bump
-corepack enable
-corepack prepare pnpm@11.20.0 --activate
-pnpm install --frozen-lockfile
-cp .env.example .env
+./scripts/setup.sh
 ```
 
-### 2. Create a GitHub App
+That single command:
 
-Create a [new GitHub App](https://github.com/settings/apps/new) with these
-settings:
+1. creates `.env` and generates an admin password, session secret, and MCP API
+   key;
+2. starts PostgreSQL;
+3. applies every database migration; and
+4. builds and starts Bump on port **3000**.
 
-- **Homepage URL:** `http://localhost:3000`
-- **Setup URL:** `http://localhost:3000/admin/github/callback`
-- **Request user authorization (OAuth) during installation:** off
-- **Webhooks:** inactive
-- **Redirect on update:** off
-- **Repository permissions:** Contents `Read-only` and Pull requests
-  `Read-only`; leave every other configurable permission at `No access`
-- **Where can this GitHub App be installed?** Choose the account-only option for
-  personal use, or any account if other organizations need to install it
+The generated admin password and MCP key are printed once and saved in `.env`.
+The app is immediately usable without GitHub or OpenAI credentials; add those
+later when you want repository-backed AI generation.
 
-After creating the app, note its **App ID** and generate a **private key**. Bump
-does not need a client secret.
+| Service | URL |
+| --- | --- |
+| Public changelog | [http://localhost:3000](http://localhost:3000) |
+| Admin | [http://localhost:3000/admin](http://localhost:3000/admin) |
+| MCP endpoint | `http://localhost:3000/api/mcp` |
+| Health check | [http://localhost:3000/api/health](http://localhost:3000/api/health) |
 
-### 3. Configure `.env`
-
-Open `.env` and set these values:
-
-```dotenv
-ADMIN_PASSWORD=choose-a-local-admin-password
-SESSION_SECRET=paste-the-output-of-openssl-rand-base64-32
-NEXT_PUBLIC_APP_URL=http://localhost:3000
-MCP_API_KEY=paste-the-output-of-openssl-rand-hex-32
-
-GITHUB_APP_ID=123456
-GITHUB_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----"
-
-OPENAI_API_KEY=your-openai-api-key
-```
-
-Generate the session secret with:
+Useful Docker commands:
 
 ```bash
-openssl rand -base64 32
+docker compose logs -f app       # Follow application logs
+docker compose up --build -d     # Rebuild or restart after changing .env
+docker compose down              # Stop Bump; keep its database
+docker compose down --volumes    # Stop Bump and permanently reset local data
 ```
 
-Generate the separate MCP API key with:
+## Connect an MCP client
 
-```bash
-openssl rand -hex 32
-```
-
-Keep the GitHub private key on one quoted line with each original line break
-replaced by `\n`. The database values and AI model already have local defaults.
-
-### 4. Start the database and app
-
-```bash
-docker compose up db -d
-pnpm db:migrate
-pnpm dev
-```
-
-Open:
-
-- Public changelog: [http://localhost:3000](http://localhost:3000)
-- Admin: [http://localhost:3000/admin](http://localhost:3000/admin)
-- Health check: [http://localhost:3000/api/health](http://localhost:3000/api/health)
-
-Sign in to the admin with `ADMIN_PASSWORD`, choose **Connect GitHub
-repository**, install the GitHub App, and select a repository. You can then
-generate, edit, and publish your first product release.
-
-Stop the app with `Ctrl+C`, then stop PostgreSQL with:
-
-```bash
-docker compose down
-```
-
-The `postgres_data` Docker volume keeps your local data between runs.
-
-## Run everything in Docker
-
-For a production-like local run, use port `3001` so it does not collide with a
-host development server:
-
-1. In `.env`, set `NEXT_PUBLIC_APP_URL=http://localhost:3001`.
-2. Change the GitHub App Setup URL to
-   `http://localhost:3001/admin/github/callback`.
-3. Run:
-
-```bash
-docker compose up db -d
-docker compose --profile tools run --rm --build tools pnpm db:migrate
-docker compose up --build
-```
-
-Open [http://localhost:3001](http://localhost:3001). Use
-`docker compose down` to stop the stack. To also reset the local database, run
-`docker compose down --volumes`.
-
-## How releases work
-
-- Each installation starts with one product and can connect multiple GitHub
-  repositories to it.
-- New releases default to every repository with pending work. Repositories and
-  exact base/head commits can be included, excluded, or adjusted before
-  generation.
-- An up-to-date repository can contribute a historical commit range without
-  moving its saved changelog cursor.
-- Generated drafts keep their repository ranges and source evidence. Every
-  release item remains editable before publishing.
-- Publishing advances only the included repository cursors. Later commits stay
-  ready for the next release.
-- Disconnecting a repository stops future collection without deleting product
-  release history.
-
-## Admin and developer tools
-
-The admin at `/admin` manages connected repositories, tracked branches, exact
-release ranges, AI-generated drafts, source evidence, editing, publishing, and
-public branding. Open **Admin → Settings** to change the product and company
-names, logo URL, changelog title and description, and public navigation links.
-Branding changes are stored in PostgreSQL and appear without rebuilding the app.
-Published releases are also available as JSON at `/api/releases` and RSS at
-`/feed.xml`; `/api/health` checks both the app and its database connection.
-
-### Agent access over MCP
-
-Bump ships an authenticated [Model Context Protocol](https://modelcontextprotocol.io/)
-server in the Next.js application. Once `MCP_API_KEY` contains at least 32 bytes,
-MCP clients can connect to the Streamable HTTP endpoint at:
+Bump exposes a Streamable HTTP MCP server at:
 
 ```text
 http://localhost:3000/api/mcp
 ```
 
-Use the Docker port instead (`http://localhost:3001/api/mcp`) when running the
-full Compose profile. Send the key on every request as
-`Authorization: Bearer <MCP_API_KEY>`. A typical remote-MCP client entry looks
-like this; use your client's secret or environment-variable support instead of
-committing the key:
+Copy `MCP_API_KEY` from `.env`. Configure your client with the URL above and an
+`Authorization: Bearer <MCP_API_KEY>` header. For clients that use the common
+`mcpServers` JSON format, the entry looks like this:
 
 ```json
 {
@@ -183,73 +64,177 @@ committing the key:
       "type": "http",
       "url": "http://localhost:3000/api/mcp",
       "headers": {
-        "Authorization": "Bearer replace-with-your-mcp-api-key"
+        "Authorization": "Bearer paste-your-mcp-api-key-here"
       }
     }
   }
 }
 ```
 
-The server exposes these operations for the default product:
+Restart the MCP client after saving its configuration. A good first request is
+“Show me the Bump product settings.” If the client supports environment-backed
+secrets, use that instead of storing the key directly in its configuration.
 
-- `list_changelogs` and `get_changelog` read drafts, generation state, source
-  evidence, and published releases.
-- `create_changelog` creates a manual draft that remains editable in the admin
-  UI.
-- `update_changelog` saves a draft or published release. It uses the returned
-  `updatedAt` timestamp to prevent an agent from overwriting a newer UI edit;
-  supplying `items` replaces the complete ordered item list.
-- `publish_changelog` makes a reviewed draft public. It requires explicit
-  confirmation and preserves GitHub verification and repository-cursor checks
-  for generated drafts.
-- `delete_changelog` permanently removes a reviewed target after explicit
-  confirmation. As in the UI, deleting a published release does not rewind
-  repository cursors.
+### MCP capabilities
 
-The endpoint stays disabled with HTTP 503 when `MCP_API_KEY` is missing or too
-short. Browser-based MCP clients must also send an `Origin` matching
-`NEXT_PUBLIC_APP_URL`; add other trusted origins as a comma-separated
-`MCP_ALLOWED_ORIGINS` value. Non-browser MCP clients normally omit `Origin`.
-The request hostname must also match `NEXT_PUBLIC_APP_URL`; if a reverse proxy
-uses a different internal hostname, add it to the comma-separated
-`MCP_ALLOWED_HOSTS` setting. Keep the MCP key separate from `ADMIN_PASSWORD`,
-rotate it like any other administrator credential, and make sure a reverse
-proxy preserves streaming responses and does not cache `/api/mcp`.
+The MCP server exposes the complete day-to-day administration surface:
 
-Useful development commands:
+| Area | Tools |
+| --- | --- |
+| Changelogs | `list_changelogs`, `get_changelog`, `create_changelog`, `update_changelog`, `publish_changelog`, `delete_changelog` |
+| AI generation | `list_changelog_candidates`, `get_repository_backlog`, `generate_changelog`, `get_changelog_generation` |
+| Repositories | `list_repositories`, `get_repository`, `list_repository_branches`, `resolve_repository_ref`, `set_repository_branch`, `move_repository_cursor`, `disconnect_repository` |
+| GitHub connections | `start_github_connection`, `list_github_installations`, `list_github_installation_repositories`, `connect_github_repository` |
+| Product settings | `get_product_settings`, `update_product_settings` |
+
+Read a changelog, repository, or product setting immediately before changing
+it and pass its latest `updatedAt` value as `expectedUpdatedAt`. Bump rejects
+stale writes. Publishing, deletion, generation, cursor changes, branch changes,
+repository disconnection, and some connection operations require an explicit
+confirmation or acknowledgement.
+
+The MCP server cannot read or change deployment secrets. It returns HTTP 503
+when `MCP_API_KEY` is absent or shorter than 32 bytes, and HTTP 401 when the
+Bearer credential is wrong.
+
+### MCP behind a reverse proxy
+
+Set `NEXT_PUBLIC_APP_URL` to the public origin, including `https://`, and make
+sure the proxy preserves streaming responses and does not cache `/api/mcp`.
+Non-browser MCP clients normally omit `Origin`. For other routing topologies:
+
+- `MCP_ALLOWED_HOSTS` accepts additional comma-separated hostnames when the
+  proxy does not preserve the hostname from `NEXT_PUBLIC_APP_URL`.
+- `MCP_ALLOWED_ORIGINS` accepts additional comma-separated browser origins.
+
+Restart Bump after changing either value.
+
+## Enable GitHub and AI generation
+
+The public changelog, admin, manual releases, product settings, and MCP server
+work immediately. Repository-backed release generation additionally needs a
+GitHub App and an OpenAI API key.
+
+### 1. Create a GitHub App
+
+Open [GitHub → New GitHub App](https://github.com/settings/apps/new) and use:
+
+| Setting | Value |
+| --- | --- |
+| Homepage URL | `http://localhost:3000` |
+| Setup URL | `http://localhost:3000/admin/github/callback` |
+| Request user authorization during installation | Off |
+| Webhooks | Inactive |
+| Repository permissions | Contents: Read-only; Pull requests: Read-only |
+
+Choose whether the app can be installed only on your account or on any account.
+After creating it, copy the **App ID** and generate a **private key**. A client
+secret is not needed.
+
+### 2. Add credentials
+
+Set these values in `.env`:
+
+```dotenv
+GITHUB_APP_ID=123456
+GITHUB_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+OPENAI_API_KEY=your-openai-api-key
+```
+
+Keep the GitHub private key on one quoted line and replace its original line
+breaks with `\n`. The default AI model is `gpt-5.6-terra`; override it with
+`OPENAI_MODEL` if needed.
+
+Apply the changes:
+
+```bash
+docker compose up --build -d
+```
+
+Then sign in at [http://localhost:3000/admin](http://localhost:3000/admin),
+choose **Connect GitHub repository**, install the GitHub App, and select a
+repository.
+
+## Run in local development
+
+Requirements: Node.js 24, pnpm 11.20.0, and Docker.
+
+```bash
+corepack enable
+corepack prepare pnpm@11.20.0 --activate
+pnpm install --frozen-lockfile
+cp .env.example .env
+```
+
+Fill at least `ADMIN_PASSWORD` and a 32-byte-or-longer `SESSION_SECRET` in
+`.env`. Set `MCP_API_KEY` to 32 bytes or longer to enable MCP. Generate safe
+values with `openssl rand -hex 32`.
+
+```bash
+docker compose up db -d
+pnpm db:migrate
+pnpm dev
+```
+
+The development server and its MCP endpoint also use port 3000. Stop Next.js
+with `Ctrl+C`, then stop PostgreSQL with `docker compose down`.
+
+## Configuration
+
+| Variable | Required | Purpose / default |
+| --- | --- | --- |
+| `ADMIN_PASSWORD` | Yes | Password for `/admin` |
+| `SESSION_SECRET` | Yes | At least 32 bytes; signs admin sessions |
+| `NEXT_PUBLIC_APP_URL` | Yes in production | Public origin; `http://localhost:3000` locally |
+| `MCP_API_KEY` | For MCP | At least 32 bytes; Bearer credential for `/api/mcp` |
+| `DATABASE_URL` | Local development | PostgreSQL connection used outside Compose |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | No | Compose database settings; each defaults to `bump` |
+| `APP_PORT` | No | Docker host port; defaults to `3000`; keep `NEXT_PUBLIC_APP_URL` in sync when overriding it |
+| `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` | For GitHub | Server credentials for the GitHub App |
+| `NEXT_PUBLIC_GITHUB_APP_ID`, `NEXT_PUBLIC_GITHUB_APP_SLUG` | No | Optional client-side GitHub App metadata |
+| `OPENAI_API_KEY` | For AI generation | OpenAI API credential |
+| `OPENAI_MODEL` | No | Release generation model; defaults to `gpt-5.6-terra` |
+| `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS` | No | Additional reverse-proxy/browser allowlists |
+| `TEST_DATABASE_URL` | For integration tests | Separate, migrated, disposable PostgreSQL database |
+
+Public branding is managed in **Admin → Settings** and stored in PostgreSQL; it
+does not require a rebuild.
+
+## How releases work
+
+- One Bump product can use multiple GitHub repositories as evidence sources.
+- A release can include any combination of repositories and exact base/head
+  commit ranges.
+- AI-generated drafts retain repository ranges and source evidence, and every
+  release item remains editable before publishing.
+- Publishing advances only the included repository cursors. Later commits stay
+  ready for the next release.
+- Release notes use the Keep a Changelog categories: Added, Changed,
+  Deprecated, Removed, Fixed, and Security.
+
+Published releases are also available as JSON at `/api/releases` and RSS at
+`/feed.xml`.
+
+## Maintenance and tests
 
 ```bash
 pnpm lint          # Lint the application
-pnpm test          # Run unit and database integration tests
 pnpm build         # Verify a production build
+pnpm test          # Run unit and database integration tests
 pnpm db:generate   # Generate a migration after editing db/schema.ts
 pnpm db:migrate    # Apply committed migrations
-pnpm db:studio     # Inspect and edit local data in Drizzle Studio
+pnpm db:studio     # Inspect local data with Drizzle Studio
 ```
 
-The test suite fails closed unless `TEST_DATABASE_URL` points to an already
-migrated, disposable PostgreSQL database. Never point it at production. For
-example, migrate that database with
-`DATABASE_URL="$TEST_DATABASE_URL" pnpm db:migrate`, then run `pnpm test`.
+`pnpm test` fails closed unless `TEST_DATABASE_URL` points to an already
+migrated, disposable database. Never point it at production:
 
-Use migrations for setup: they create the schema and seed the required default
-product. `db:push` only synchronizes table definitions and does not run that data
-migration.
+```bash
+DATABASE_URL="$TEST_DATABASE_URL" pnpm db:migrate
+pnpm test
+```
 
-Existing deployments can keep their legacy `NEXT_PUBLIC_APP_NAME`,
-`NEXT_PUBLIC_COMPANY_NAME`, `NEXT_PUBLIC_COMPANY_LOGO_URL`,
-`NEXT_PUBLIC_CHANGELOG_TITLE`, `NEXT_PUBLIC_CHANGELOG_DESCRIPTION`,
-`NEXT_PUBLIC_COMPANY_WEBSITE_URL`, `NEXT_PUBLIC_DOCS_URL`, and
-`NEXT_PUBLIC_GITHUB_URL` values. Bump uses them as runtime fallback values until
-branding is saved in **Admin → Settings** for the first time; that save makes
-the database authoritative. These legacy values are no longer needed for new
-installations. Operational configuration such as the app URL, GitHub App
-settings, passwords, API keys, session secret, and database URL remains in
-`.env`.
-
-When upgrading an existing installation, apply the committed database
-migrations before restarting the app. Non-Compose Docker deployments that
-previously supplied branding with `docker build --build-arg` must pass those
-legacy values to the running container instead (for example with `docker run -e`)
-until they have opened **Admin → Settings** and saved the database-backed
-values once.
+When upgrading Bump, pull the new image/source and run
+`docker compose up --build -d`. The Compose migration service applies pending
+migrations before the application starts. The `postgres_data` volume preserves
+data across restarts.

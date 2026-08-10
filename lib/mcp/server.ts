@@ -4,7 +4,10 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { releaseItemCategories, releaseStatuses } from "@/db/schema";
-import { getBranding } from "@/lib/branding";
+import { registerReleaseGenerationTools } from "@/lib/mcp/generation-tools";
+import { registerProductSettingsTools } from "@/lib/mcp/product-settings-tools";
+import { registerRepositoryTools } from "@/lib/mcp/repository-tools";
+import { getManagedProductSettings } from "@/lib/product-settings";
 import {
   createManagedRelease,
   deleteManagedRelease,
@@ -162,10 +165,17 @@ export function registerBumpMcpServer(server: McpServer) {
       mimeType: "application/json",
     },
     async (uri) => {
-      const branding = await getBranding();
+      const productSettings = await getManagedProductSettings();
       const origin = appOrigin();
       const value = {
-        branding,
+        product: {
+          id: productSettings.productId,
+          slug: productSettings.productSlug,
+          name: productSettings.productName,
+        },
+        branding: productSettings.settings,
+        settingsSource: productSettings.source,
+        settingsUpdatedAt: productSettings.updatedAt,
         categories: releaseItemCategories,
         changelogUrl: origin ? new URL("/", origin).toString() : "/",
         publishedApiUrl: origin
@@ -184,6 +194,10 @@ export function registerBumpMcpServer(server: McpServer) {
       };
     },
   );
+
+  registerRepositoryTools(server);
+  registerProductSettingsTools(server);
+  registerReleaseGenerationTools(server);
 
   server.registerTool(
     "list_changelogs",

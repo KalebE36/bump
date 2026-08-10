@@ -305,6 +305,11 @@ export default async function RepositoryPage({
               action={updateBranchAction}
               className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end"
             >
+              <input
+                type="hidden"
+                name="expectedUpdatedAt"
+                value={repository.updatedAt.toISOString()}
+              />
               <div className="min-w-0 flex-1 space-y-2">
                 <label htmlFor="branch" className="text-sm font-medium">
                   Branch
@@ -353,6 +358,11 @@ export default async function RepositoryPage({
                 </p>
               ) : null}
               <form action={moveCursorAction} className="mt-5 max-w-xl">
+                <input
+                  type="hidden"
+                  name="expectedUpdatedAt"
+                  value={repository.updatedAt.toISOString()}
+                />
                 <label htmlFor="cursorRef" className="text-sm font-medium">
                   Move changelog cursor
                 </label>
@@ -504,6 +514,7 @@ export default async function RepositoryPage({
           <DeleteRepositoryButton
             repositoryId={repository.id}
             repositoryName={fullName}
+            expectedUpdatedAt={repository.updatedAt.toISOString()}
           />
         </div>
       </section>

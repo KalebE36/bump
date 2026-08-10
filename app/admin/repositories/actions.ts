@@ -1,12 +1,14 @@
 "use server";
 
-import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getDb } from "@/db";
-import { repositories } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
-import { getGitHubApp } from "@/lib/github";
+import {
+  disconnectManagedRepository,
+  moveManagedRepositoryCursor,
+  RepositoryManagementError,
+  setManagedRepositoryBranch,
+} from "@/lib/repository-management";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -15,6 +17,19 @@ const MAX_CURSOR_REF_LENGTH = 255;
 
 function repositoryUrl(repositoryId: string, params: Record<string, string>) {
   return `/admin/repositories/${repositoryId}?${new URLSearchParams(params)}`;
+}
+
+function expectedUpdatedAt(formData: FormData) {
+  const value = formData.get("expectedUpdatedAt");
+
+  return typeof value === "string" ? value : "";
+}
+
+function repositoryIsUnavailable(error: unknown) {
+  return (
+    error instanceof RepositoryManagementError &&
+    (error.code === "not_found" || error.code === "disconnected")
+  );
 }
 
 export async function updateTrackedBranchAction(
@@ -37,52 +52,30 @@ export async function updateTrackedBranchAction(
     redirect(repositoryUrl(repositoryId, { error: "invalid_branch" }));
   }
 
-  const db = getDb();
-  const [repository] = await db
-    .select({
-      id: repositories.id,
-      owner: repositories.owner,
-      name: repositories.name,
-      installationId: repositories.installationId,
-      disconnectedAt: repositories.disconnectedAt,
-    })
-    .from(repositories)
-    .where(eq(repositories.id, repositoryId))
-    .limit(1);
-
-  if (!repository || repository.disconnectedAt) {
-    redirect("/admin");
-  }
-
-  const installationId = Number(repository.installationId);
-
-  if (!Number.isSafeInteger(installationId) || installationId <= 0) {
-    redirect(repositoryUrl(repositoryId, { error: "github_unavailable" }));
-  }
-
-  let branchSha: string;
-
   try {
-    const octokit = await getGitHubApp().getInstallationOctokit(installationId);
-    const { data: branch } = await octokit.rest.repos.getBranch({
-      owner: repository.owner,
-      repo: repository.name,
+    await setManagedRepositoryBranch({
+      id: repositoryId,
       branch: branchName,
+      expectedUpdatedAt: expectedUpdatedAt(formData),
     });
-    branchSha = branch.commit.sha;
-  } catch {
-    redirect(repositoryUrl(repositoryId, { error: "branch_update_failed" }));
-  }
+  } catch (error) {
+    if (repositoryIsUnavailable(error)) {
+      redirect("/admin");
+    }
 
-  await db
-    .update(repositories)
-    .set({
-      defaultBranch: branchName,
-      changelogCursorSha: branchSha,
-      changelogCursorLabel: `Switched to ${branchName} at ${branchSha.slice(0, 7)}`,
-      updatedAt: new Date(),
-    })
-    .where(eq(repositories.id, repositoryId));
+    redirect(
+      repositoryUrl(repositoryId, {
+        error:
+          error instanceof RepositoryManagementError &&
+          error.code === "github_unavailable"
+            ? "github_unavailable"
+            : error instanceof RepositoryManagementError &&
+                error.code === "invalid_input"
+              ? "invalid_branch"
+              : "branch_update_failed",
+      }),
+    );
+  }
 
   revalidatePath("/admin");
   revalidatePath(`/admin/repositories/${repositoryId}`);
@@ -107,82 +100,33 @@ export async function moveChangelogCursorAction(
     redirect(repositoryUrl(repositoryId, { error: "invalid_cursor" }));
   }
 
-  const db = getDb();
-  const [repository] = await db
-    .select({
-      id: repositories.id,
-      owner: repositories.owner,
-      name: repositories.name,
-      defaultBranch: repositories.defaultBranch,
-      installationId: repositories.installationId,
-      disconnectedAt: repositories.disconnectedAt,
-    })
-    .from(repositories)
-    .where(eq(repositories.id, repositoryId))
-    .limit(1);
-
-  if (!repository || repository.disconnectedAt) {
-    redirect("/admin");
-  }
-
-  const installationId = Number(repository.installationId);
-
-  if (!Number.isSafeInteger(installationId) || installationId <= 0) {
-    redirect(repositoryUrl(repositoryId, { error: "github_unavailable" }));
-  }
-
-  let cursorSha: string;
-  let cursorSubject: string;
-  let cursorIsOnTrackedBranch: boolean;
-
   try {
-    const octokit = await getGitHubApp().getInstallationOctokit(installationId);
-    const [{ data: commit }, { data: branch }] = await Promise.all([
-      octokit.rest.repos.getCommit({
-        owner: repository.owner,
-        repo: repository.name,
-        ref: cursorRef,
-      }),
-      octokit.rest.repos.getBranch({
-        owner: repository.owner,
-        repo: repository.name,
-        branch: repository.defaultBranch,
-      }),
-    ]);
-
-    cursorSha = commit.sha;
-    cursorSubject = commit.commit.message.split(/\r?\n/, 1)[0].trim();
-
-    if (cursorSha === branch.commit.sha) {
-      cursorIsOnTrackedBranch = true;
-    } else {
-      const { data: comparison } =
-        await octokit.rest.repos.compareCommitsWithBasehead({
-          owner: repository.owner,
-          repo: repository.name,
-          basehead: `${cursorSha}...${branch.commit.sha}`,
-          per_page: 1,
-        });
-      cursorIsOnTrackedBranch = comparison.status === "ahead";
+    await moveManagedRepositoryCursor({
+      id: repositoryId,
+      ref: cursorRef,
+      expectedUpdatedAt: expectedUpdatedAt(formData),
+    });
+  } catch (error) {
+    if (repositoryIsUnavailable(error)) {
+      redirect("/admin");
     }
-  } catch {
-    redirect(repositoryUrl(repositoryId, { error: "cursor_update_failed" }));
+
+    redirect(
+      repositoryUrl(repositoryId, {
+        error:
+          error instanceof RepositoryManagementError &&
+          error.code === "github_unavailable"
+            ? "github_unavailable"
+            : error instanceof RepositoryManagementError &&
+                error.code === "invalid_input"
+              ? "invalid_cursor"
+              : error instanceof RepositoryManagementError &&
+                  error.code === "ref_not_on_branch"
+                ? "cursor_not_on_branch"
+                : "cursor_update_failed",
+      }),
+    );
   }
-
-  if (!cursorIsOnTrackedBranch) {
-    redirect(repositoryUrl(repositoryId, { error: "cursor_not_on_branch" }));
-  }
-
-  const labelSuffix = cursorSubject ? ` · ${cursorSubject.slice(0, 120)}` : "";
-
-  await db
-    .update(repositories)
-    .set({
-      changelogCursorSha: cursorSha,
-      changelogCursorLabel: `Moved manually to ${cursorSha.slice(0, 7)}${labelSuffix}`,
-      updatedAt: new Date(),
-    })
-    .where(eq(repositories.id, repositoryId));
 
   revalidatePath("/admin");
   revalidatePath("/admin/new");
@@ -190,40 +134,33 @@ export async function moveChangelogCursorAction(
   redirect(repositoryUrl(repositoryId, { updated: "cursor" }));
 }
 
-export async function deleteRepositoryAction(repositoryId: string) {
+export async function deleteRepositoryAction(
+  repositoryId: string,
+  formData: FormData,
+) {
   await requireAdminSession();
 
   if (!UUID_PATTERN.test(repositoryId)) {
     redirect("/admin");
   }
 
-  const db = getDb();
-  const [repository] = await db
-    .select({
-      id: repositories.id,
-      owner: repositories.owner,
-      name: repositories.name,
-    })
-    .from(repositories)
-    .where(eq(repositories.id, repositoryId))
-    .limit(1);
-
-  if (!repository) {
-    redirect("/admin");
-  }
+  let repositoryName: string;
 
   try {
-    await db
-      .update(repositories)
-      .set({ disconnectedAt: new Date(), updatedAt: new Date() })
-      .where(eq(repositories.id, repositoryId));
-  } catch {
+    const repository = await disconnectManagedRepository({
+      id: repositoryId,
+      expectedUpdatedAt: expectedUpdatedAt(formData),
+    });
+    repositoryName = repository.fullName;
+  } catch (error) {
+    if (repositoryIsUnavailable(error)) {
+      redirect("/admin");
+    }
+
     redirect(repositoryUrl(repositoryId, { error: "delete_failed" }));
   }
 
   revalidatePath("/admin");
   revalidatePath("/admin/new");
-  redirect(
-    `/admin?deleted=${encodeURIComponent(`${repository.owner}/${repository.name}`)}`,
-  );
+  redirect(`/admin?deleted=${encodeURIComponent(repositoryName)}`);
 }

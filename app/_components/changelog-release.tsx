@@ -106,15 +106,15 @@ export function ChangelogRelease({
 
       <div>
         <header>
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-            <Title className="text-2xl font-semibold tracking-tight sm:text-3xl">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6">
+            <Title className="max-w-2xl break-words text-2xl font-semibold tracking-tight sm:text-3xl">
               {release.title}
             </Title>
             {showReadMore ? (
               <Link
                 href={release.href ?? `/${encodeURIComponent(release.version)}`}
                 aria-label={`Read more about ${release.version}: ${release.title}`}
-                className="group ml-auto inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+                className="group inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
                 Read more
                 <ArrowUpRight

@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
@@ -8,6 +8,10 @@ import { repositories } from "@/db/schema";
 import { requireAdminSession } from "@/lib/auth";
 import { getInstallationRepositories } from "@/lib/github";
 import { getDefaultProduct } from "@/lib/products";
+import {
+  connectManagedGitHubRepository,
+  RepositoryManagementError,
+} from "@/lib/repository-management";
 
 function selectionUrl(installationId: number, error: string) {
   const searchParams = new URLSearchParams({
@@ -17,8 +21,6 @@ function selectionUrl(installationId: number, error: string) {
 
   return `/admin/github/select?${searchParams}`;
 }
-
-class RepositoryUnavailableError extends Error {}
 
 export async function connectRepositoryAction(
   installationId: number,
@@ -38,85 +40,61 @@ export async function connectRepositoryAction(
   let connectedRepository: string;
 
   try {
-    const { repositories: availableRepositories, octokit } =
+    // Resolve the current managed-row revision before delegating the mutation.
+    // The service repeats the GitHub and identity checks and uses this value as
+    // an optimistic concurrency token while it performs the connection.
+    const { repositories: availableRepositories } =
       await getInstallationRepositories(installationId);
     const repository = availableRepositories.find(
       (candidate) => candidate.id === repositoryId,
     );
 
     if (!repository) {
-      throw new RepositoryUnavailableError();
+      throw new RepositoryManagementError(
+        "repository_unavailable",
+        "That repository is no longer available to this installation.",
+      );
     }
 
-    const { data: branch } = await octokit.rest.repos.getBranch({
-      owner: repository.owner,
-      repo: repository.name,
-      branch: repository.defaultBranch,
-    });
-    const providerRepositoryId = String(repository.id);
-    const installationIdValue = String(installationId);
-    const db = getDb();
     const product = await getDefaultProduct();
-    const [existingRepository] = await db
-      .select({
-        id: repositories.id,
-        disconnectedAt: repositories.disconnectedAt,
-      })
+    const matchingRepositories = await getDb()
+      .select({ updatedAt: repositories.updatedAt })
       .from(repositories)
       .where(
         and(
           eq(repositories.productId, product.id),
+          eq(repositories.provider, "github"),
           or(
-            eq(repositories.providerRepositoryId, providerRepositoryId),
+            eq(repositories.providerRepositoryId, String(repository.id)),
             and(
-              eq(repositories.provider, "github"),
-              eq(repositories.owner, repository.owner),
-              eq(repositories.name, repository.name),
+              sql<boolean>`lower(${repositories.owner}) = lower(${repository.owner})`,
+              sql<boolean>`lower(${repositories.name}) = lower(${repository.name})`,
             ),
           ),
         ),
       )
-      .limit(1);
+      .limit(2);
 
-    if (existingRepository) {
-      await db
-        .update(repositories)
-        .set({
-          owner: repository.owner,
-          name: repository.name,
-          providerRepositoryId,
-          installationId: installationIdValue,
-          disconnectedAt: null,
-          ...(existingRepository.disconnectedAt
-            ? {
-                defaultBranch: repository.defaultBranch,
-                changelogCursorSha: branch.commit.sha,
-                changelogCursorLabel: `Reconnected at ${branch.commit.sha.slice(0, 7)}`,
-              }
-            : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(repositories.id, existingRepository.id));
-    } else {
-      await db.insert(repositories).values({
-        productId: product.id,
-        provider: "github",
-        owner: repository.owner,
-        name: repository.name,
-        defaultBranch: repository.defaultBranch,
-        providerRepositoryId,
-        installationId: installationIdValue,
-        changelogCursorSha: branch.commit.sha,
-        changelogCursorLabel: `Connected at ${branch.commit.sha.slice(0, 7)}`,
-      });
+    if (matchingRepositories.length > 1) {
+      throw new RepositoryManagementError(
+        "repository_identity_conflict",
+        "The GitHub repository identity matches multiple Bump repositories.",
+      );
     }
 
-    connectedRepository = repository.fullName;
+    const connected = await connectManagedGitHubRepository({
+      installationId,
+      repositoryId,
+      expectedUpdatedAt:
+        matchingRepositories[0]?.updatedAt.toISOString() ?? null,
+    });
+    connectedRepository = connected.fullName;
   } catch (error) {
     redirect(
       selectionUrl(
         installationId,
-        error instanceof RepositoryUnavailableError
+        error instanceof RepositoryManagementError &&
+          error.code === "repository_unavailable"
           ? "repository_unavailable"
           : "connect_failed",
       ),

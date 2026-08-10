@@ -26,7 +26,7 @@ services:
       context: .
       target: runner
       args:
-        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3001}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
         NEXT_PUBLIC_GITHUB_APP_ID: ${NEXT_PUBLIC_GITHUB_APP_ID:-}
         NEXT_PUBLIC_GITHUB_APP_SLUG: ${NEXT_PUBLIC_GITHUB_APP_SLUG:-}
     restart: unless-stopped
@@ -34,7 +34,11 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       DATABASE_URL: postgresql://${POSTGRES_USER:-bump}:${POSTGRES_PASSWORD:-bump}@db:5432/${POSTGRES_DB:-bump}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
-      GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:?GITHUB_PRIVATE_KEY is required}
+      GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_API_KEY: ${MCP_API_KEY:-}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       # Legacy branding fallbacks; Admin → Settings becomes authoritative after the first save.
       NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-Bump}
       NEXT_PUBLIC_CHANGELOG_DESCRIPTION: ${NEXT_PUBLIC_CHANGELOG_DESCRIPTION:-Latest product updates, improvements, and fixes.}
@@ -45,14 +49,16 @@ services:
       NEXT_PUBLIC_DOCS_URL: ${NEXT_PUBLIC_DOCS_URL:-}
       NEXT_PUBLIC_GITHUB_APP_ID: ${NEXT_PUBLIC_GITHUB_APP_ID:-}
       NEXT_PUBLIC_GITHUB_URL: ${NEXT_PUBLIC_GITHUB_URL:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.6-terra}
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
     ports:
-      - "${APP_PORT:-3001}:3000"
+      - "${APP_PORT:-3000}:3000"
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test:
         - CMD
@@ -63,6 +69,17 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  migrate:
+    build:
+      context: .
+      target: tools
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-bump}:${POSTGRES_PASSWORD:-bump}@db:5432/${POSTGRES_DB:-bump}
+    depends_on:
+      db:
+        condition: service_healthy
 
   tools:
     profiles: ["tools"]

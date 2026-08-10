@@ -252,6 +252,10 @@ function publicReleasePath(version: string) {
   return `/releases/${encodeURIComponent(version)}`;
 }
 
+function isMcpCreatedRelease(context: Record<string, unknown>) {
+  return context.creationSource === "mcp";
+}
+
 export async function updateReleaseAction(
   releaseId: string,
   _previousState: ReleaseEditorActionState,
@@ -523,6 +527,7 @@ export async function updateReleaseAction(
           id: releases.id,
           productId: releases.productId,
           status: releases.status,
+          generationContext: releases.generationContext,
           updatedAt: releases.updatedAt,
         })
         .from(releases)
@@ -567,7 +572,10 @@ export async function updateReleaseAction(
       }
 
       if (
-        rangesForVerification.length === 0 ||
+        (rangesForVerification.length === 0 &&
+          !isMcpCreatedRelease(
+            releaseForVerification.generationContext,
+          )) ||
         rangesForVerification.some(
           (range) =>
             range.repositoryProductId !== releaseForVerification.productId ||
@@ -591,6 +599,7 @@ export async function updateReleaseAction(
             id: releases.id,
             productId: releases.productId,
             status: releases.status,
+            generationContext: releases.generationContext,
             updatedAt: releases.updatedAt,
           })
           .from(releases)
@@ -637,7 +646,8 @@ export async function updateReleaseAction(
           .for("update");
 
         if (
-          ranges.length === 0 ||
+          (ranges.length === 0 &&
+            !isMcpCreatedRelease(release.generationContext)) ||
           ranges.length !== rangesForVerification.length ||
           ranges.some(
             (range) =>

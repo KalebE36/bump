@@ -217,7 +217,8 @@ function readableGenerationLog(message: string) {
 
   if (message.startsWith("model.completed")) {
     const items = logCount(message, "items");
-    return `The model drafted ${countLabel(items, "release item")}.`;
+    const attempts = logCount(message, "attempts");
+    return `The model drafted ${countLabel(items, "release item")}${attempts && attempts > 1 ? ` after ${attempts} attempts` : ""}.`;
   }
 
   if (message.startsWith("sources.classified")) {
@@ -240,6 +241,12 @@ function readableGenerationLog(message: string) {
 
   if (message.startsWith("generation.failed")) {
     const repository = logField(message, "repo");
+    const detail = logField(message, "detail");
+
+    if (detail) {
+      return `Generation stopped: ${detail}`;
+    }
+
     return repository
       ? `Generation stopped while processing ${repository}.`
       : "Generation stopped before the draft was ready.";

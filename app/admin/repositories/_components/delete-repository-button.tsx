@@ -7,11 +7,13 @@ import { deleteRepositoryAction } from "../actions";
 type DeleteRepositoryButtonProps = {
   repositoryId: string;
   repositoryName: string;
+  expectedUpdatedAt: string;
 };
 
 export function DeleteRepositoryButton({
   repositoryId,
   repositoryName,
+  expectedUpdatedAt,
 }: DeleteRepositoryButtonProps) {
   const deleteAction = deleteRepositoryAction.bind(null, repositoryId);
 
@@ -28,6 +30,11 @@ export function DeleteRepositoryButton({
         }
       }}
     >
+      <input
+        type="hidden"
+        name="expectedUpdatedAt"
+        value={expectedUpdatedAt}
+      />
       <Button type="submit" variant="destructive">
         <Unplug data-icon="inline-start" />
         Disconnect repository

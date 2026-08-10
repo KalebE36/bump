@@ -238,3 +238,7 @@ When upgrading Bump, pull the new image/source and run
 `docker compose up --build -d`. The Compose migration service applies pending
 migrations before the application starts. The `postgres_data` volume preserves
 data across restarts.
+
+## AI Tool Use
+
+- Codex — ideation and programming.

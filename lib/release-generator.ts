@@ -443,6 +443,8 @@ function buildReleaseOutputFormat(sourceIds: string[]) {
           },
         },
         sourceDecisions: {
+          // Exact keys prevent duplicate or missing classifications while keeping
+          // the 250-source maximum well below the 5,000-property schema limit.
           type: "object",
           additionalProperties: false,
           required: sourceIds,
@@ -492,6 +494,9 @@ function buildReleaseOutputFormat(sourceIds: string[]) {
                   maxLength: MAX_SOURCE_DECISION_REASON_LENGTH,
                 },
                 representativeSourceId: {
+                  // Membership is checked after parsing. Repeating the source-ID
+                  // enum here would exceed Structured Outputs' schema string
+                  // budget at the maximum supported source ID size.
                   type: "string",
                   minLength: 1,
                   maxLength: MAX_SOURCE_ID_LENGTH,
@@ -694,13 +699,19 @@ function parseGeneratedDraft(
   );
 
   for (const decision of sourceDecisions) {
-    if (
-      (decision.disposition === "included") !==
-      referencedSourceIds.has(decision.sourceId)
-    ) {
+    const isReferenced = referencedSourceIds.has(decision.sourceId);
+
+    if (decision.disposition === "included" && !isReferenced) {
       throw new ReleaseGenerationError(
         "invalid_response",
-        `OpenAI returned inconsistent coverage for source ${decision.sourceId}`,
+        `OpenAI marked source ${decision.sourceId} included but did not attach it to a release item`,
+      );
+    }
+
+    if (decision.disposition !== "included" && isReferenced) {
+      throw new ReleaseGenerationError(
+        "invalid_response",
+        `OpenAI attached source ${decision.sourceId} to a release item but marked it ${decision.disposition}`,
       );
     }
 
@@ -712,7 +723,7 @@ function parseGeneratedDraft(
       if (representative?.disposition !== "included") {
         throw new ReleaseGenerationError(
           "invalid_response",
-          `OpenAI did not link duplicate source ${decision.sourceId} to an included source`,
+          `OpenAI linked duplicate source ${decision.sourceId} to ${decision.representativeSourceId}, which was not included`,
         );
       }
     }

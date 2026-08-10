@@ -207,7 +207,7 @@ describe("generateReleaseDraft", () => {
       content: JSON.stringify(invalidCandidate),
     });
     expect(retryRequest.input[2]?.content).toContain(
-      `OpenAI returned inconsistent coverage for source ${SOURCE_B}`,
+      `OpenAI marked source ${SOURCE_B} included but did not attach it to a release item`,
     );
     expect(draft.generation).toMatchObject({
       responseId: "response-2",

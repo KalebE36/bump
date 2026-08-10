@@ -132,15 +132,6 @@ export default async function AdminReleasePage({
         }
         description={repositoryDescription}
       >
-        <div className="mb-6">
-          <Link
-            href="/admin/releases"
-            className="text-sm text-muted-foreground hover:text-foreground"
-          >
-            ← {branding.changelogTitle}
-          </Link>
-        </div>
-
         <GenerationProgress
           releaseId={release.id}
           initialStatus={release.status}

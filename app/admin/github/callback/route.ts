@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { getAppUrl } from "@/lib/app-url";
 import { requireAdminSession } from "@/lib/auth";
 import {
   getGitHubApp,
@@ -21,8 +22,8 @@ function stateMatches(actual: string | null, expected: string | undefined) {
   );
 }
 
-function redirectToAdmin(request: NextRequest, error: string) {
-  const url = new URL("/admin", request.url);
+function redirectToAdmin(error: string) {
+  const url = getAppUrl("/admin");
   url.searchParams.set("github_error", error);
   const response = NextResponse.redirect(url);
   response.cookies.set(GITHUB_INSTALL_STATE_COOKIE, "", {
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest) {
   const state = request.nextUrl.searchParams.get("state");
 
   if (!stateMatches(state, expectedState)) {
-    return redirectToAdmin(request, "invalid_state");
+    return redirectToAdmin("invalid_state");
   }
 
   const rawInstallationId =
@@ -49,7 +50,7 @@ export async function GET(request: NextRequest) {
   const installationId = Number(rawInstallationId);
 
   if (!Number.isSafeInteger(installationId) || installationId <= 0) {
-    return redirectToAdmin(request, "invalid_installation");
+    return redirectToAdmin("invalid_installation");
   }
 
   try {
@@ -57,10 +58,10 @@ export async function GET(request: NextRequest) {
       installation_id: installationId,
     });
   } catch {
-    return redirectToAdmin(request, "installation_unavailable");
+    return redirectToAdmin("installation_unavailable");
   }
 
-  const selectionUrl = new URL("/admin/github/select", request.url);
+  const selectionUrl = getAppUrl("/admin/github/select");
   selectionUrl.searchParams.set("installation_id", String(installationId));
   const response = NextResponse.redirect(selectionUrl);
   response.cookies.set(GITHUB_INSTALL_STATE_COOKIE, "", {

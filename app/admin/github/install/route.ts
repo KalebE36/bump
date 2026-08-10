@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
+import { getAppUrl } from "@/lib/app-url";
 import { requireAdminSession } from "@/lib/auth";
 import {
   getGitHubApp,
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
       const knownInstallationIds = await getKnownGitHubInstallationIds();
 
       if (knownInstallationIds.length === 1) {
-        const selectionUrl = new URL("/admin/github/select", request.url);
+        const selectionUrl = getAppUrl("/admin/github/select");
         selectionUrl.searchParams.set(
           "installation_id",
           String(knownInstallationIds[0]),
@@ -30,7 +31,7 @@ export async function GET(request: Request) {
 
       if (knownInstallationIds.length > 1) {
         return NextResponse.redirect(
-          new URL("/admin/github/installations", request.url),
+          getAppUrl("/admin/github/installations"),
         );
       }
     }
@@ -49,8 +50,8 @@ export async function GET(request: Request) {
 
     return response;
   } catch {
-    return NextResponse.redirect(
-      new URL("/admin?github_error=configuration", request.url),
-    );
+    const errorUrl = getAppUrl("/admin");
+    errorUrl.searchParams.set("github_error", "configuration");
+    return NextResponse.redirect(errorUrl);
   }
 }

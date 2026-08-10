@@ -12,8 +12,7 @@ export async function PublicFooter() {
     <footer className="border-t border-border">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-8 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <p>
-          &copy; {new Date().getFullYear()} {branding.companyName}. Powered by{" "}
-          {branding.appName}.
+          &copy; {new Date().getFullYear()} {branding.companyName}. Powered by Bump.
         </p>
         {links.length > 0 ? (
           <nav className="flex items-center gap-5" aria-label="Footer navigation">

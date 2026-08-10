@@ -15,6 +15,7 @@ import {
 } from "@/db/schema";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { requireAdminSession } from "@/lib/auth";
 import {
   getRepositoryBranches,
@@ -29,7 +30,10 @@ import {
 } from "@/lib/github-changes";
 import { AdminShell } from "../../_components/admin-shell";
 import { DeleteRepositoryButton } from "../_components/delete-repository-button";
-import { updateTrackedBranchAction } from "../actions";
+import {
+  moveChangelogCursorAction,
+  updateTrackedBranchAction,
+} from "../actions";
 
 type RepositoryPageProps = {
   params: Promise<{ id: string }>;
@@ -70,6 +74,11 @@ const repositoryErrors: Record<string, string> = {
     "This repository no longer has a valid GitHub installation.",
   branch_update_failed:
     "Bump could not access that branch. Refresh the GitHub installation and try again.",
+  invalid_cursor: "Enter a commit SHA or Git ref.",
+  cursor_not_on_branch:
+    "That commit is not in the tracked branch history. Choose a commit from the tracked branch.",
+  cursor_update_failed:
+    "Bump could not resolve that commit. Check the SHA or Git ref and try again.",
   delete_failed:
     "Bump could not remove this repository. No records were deleted.",
 };
@@ -189,11 +198,16 @@ export default async function RepositoryPage({
     null,
     repository.id,
   );
+  const moveCursorAction = moveChangelogCursorAction.bind(
+    null,
+    repository.id,
+  );
   const branchIsAvailable = branches.some(
     (branch) => branch.name === repository.defaultBranch,
   );
   const error = firstValue(resolvedSearchParams.error);
   const branchUpdated = firstValue(resolvedSearchParams.updated) === "branch";
+  const cursorUpdated = firstValue(resolvedSearchParams.updated) === "cursor";
   const fullName = `${repository.owner}/${repository.name}`;
 
   return (
@@ -225,6 +239,16 @@ export default async function RepositoryPage({
           id={`repository-branch-updated:${repository.id}:${repository.defaultBranch}`}
           title="Tracked branch updated"
           description={`Tracked branch updated to ${repository.defaultBranch}.`}
+          variant="success"
+          clearQueryParams={["updated"]}
+        />
+      ) : null}
+
+      {cursorUpdated ? (
+        <ToastFeedback
+          id={`repository-cursor-updated:${repository.id}:${repository.changelogCursorSha}`}
+          title="Changelog cursor moved"
+          description={`The next changelog will start after ${repository.changelogCursorSha.slice(0, 7)}.`}
           variant="success"
           clearQueryParams={["updated"]}
         />
@@ -328,6 +352,34 @@ export default async function RepositoryPage({
                   {repository.changelogCursorLabel}
                 </p>
               ) : null}
+              <form action={moveCursorAction} className="mt-5 max-w-xl">
+                <label htmlFor="cursorRef" className="text-sm font-medium">
+                  Move changelog cursor
+                </label>
+                <div className="mt-2 flex flex-col gap-3 sm:flex-row">
+                  <Input
+                    id="cursorRef"
+                    name="cursorRef"
+                    placeholder={`Commit SHA or ${repository.defaultBranch}`}
+                    maxLength={255}
+                    disabled={!githubAvailable}
+                    required
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={!githubAvailable}
+                    className="shrink-0"
+                  >
+                    Move cursor
+                  </Button>
+                </div>
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                  Enter a commit SHA from {repository.defaultBranch}, or enter
+                  the branch name to reset to its current HEAD. Moving backward
+                  makes old commits eligible again; moving forward skips them.
+                </p>
+              </form>
             </div>
           </div>
         </section>

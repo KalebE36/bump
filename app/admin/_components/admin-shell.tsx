@@ -92,7 +92,7 @@ export async function AdminShell({
       </header>
 
       <main className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
-        <header className="flex flex-col gap-6 border-b border-border pb-8 sm:flex-row sm:items-end sm:justify-between sm:pb-10">
+        <header className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
             {eyebrow ? (
               <p className="mb-2 text-xs font-semibold tracking-widest text-muted-foreground uppercase">

@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -130,17 +130,6 @@ function isSameProgress(
       );
     })
   );
-}
-
-function formatLogTime(at: string | null) {
-  if (!at) {
-    return "--:--:--";
-  }
-
-  const date = new Date(at);
-  return Number.isFinite(date.getTime())
-    ? `${date.toISOString().slice(11, 19)}Z`
-    : "--:--:--";
 }
 
 function logField(message: string, field: string) {
@@ -452,10 +441,14 @@ export function GenerationProgress({
     }
 
     const frame = requestAnimationFrame(() => {
+      const listBounds = logList.getBoundingClientRect();
+      const focusedBounds = focusedLog.getBoundingClientRect();
       const top =
-        focusedLog.offsetTop -
+        logList.scrollTop +
+        focusedBounds.top -
+        listBounds.top -
         logList.clientHeight / 2 +
-        focusedLog.clientHeight / 2;
+        focusedBounds.height / 2;
       logList.scrollTo({
         top,
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -482,138 +475,130 @@ export function GenerationProgress({
         {liveMessage}
       </p>
 
-      <div aria-busy={isWorking}>
-        <div className="grid gap-6 sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:items-center sm:gap-8">
-          <div className="flex items-center justify-center sm:justify-start">
-            <DocumentAssembly active={isWorking} />
-          </div>
-
-          <div>
-            <h2
-              id="generation-progress-title"
-              className="text-xl font-semibold tracking-tight sm:text-2xl"
-            >
-              {generationFailed
-                ? "We couldn’t generate this draft."
-                : generationComplete
-                  ? "Your draft is ready."
-                  : "Hold on—we’re generating your draft."}
-            </h2>
-            <p
-              id="generation-progress-description"
-              className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground"
-            >
-              {generationFailed
-                ? "The steps completed before the interruption are listed below. Start again when you’re ready."
-                : generationComplete
-                  ? "Opening the editor so you can review every generated item."
-                  : "The editor will open automatically when the draft is ready. It’s safe to leave this page while generation continues."}
-            </p>
-          </div>
+      <div
+        aria-busy={isWorking}
+        className="grid w-full gap-8 md:grid-cols-[11.25rem_minmax(0,1fr)] md:items-center md:gap-12 lg:gap-16 xl:gap-20"
+      >
+        <div className="flex justify-center md:justify-start">
+          <DocumentAssembly active={isWorking} />
         </div>
 
-        {errorMessage ? (
-          <div
-            role={generationFailed ? "alert" : "status"}
-            aria-live={generationFailed ? undefined : "polite"}
-            className="mt-6 flex items-start gap-3 border-l-2 border-border pl-4 text-sm leading-6"
+        <div className="min-w-0">
+          <h2
+            id="generation-progress-title"
+            className="text-xl font-semibold tracking-tight sm:text-2xl"
           >
-            <CircleAlert
-              className="mt-1 size-4 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <div>
-              <p className="font-medium">
-                {generationFailed
-                  ? "Generation failed"
-                  : "We can’t check the latest status"}
-              </p>
-              <p className="mt-1 text-muted-foreground">{errorMessage}</p>
-              <Link
-                href="/admin/new"
-                className={buttonVariants({
-                  variant: "outline",
-                  size: "sm",
-                  className: "mt-4",
-                })}
-              >
-                Back to new release
-              </Link>
-            </div>
-          </div>
-        ) : null}
-
-        <div className="mt-8">
-          <div className="flex items-center justify-between border-b border-border pb-3">
-            <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              Generation log
-            </h3>
-            {isWorking ? (
-              <span className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground uppercase">
-                <span
-                  className="size-1.5 rounded-full bg-foreground motion-safe:animate-pulse"
-                  aria-hidden="true"
-                />
-                live
-              </span>
-            ) : null}
-          </div>
-
-          <ol
-            aria-label="Technical generation events"
-            className="divide-y divide-border border-b border-border"
+            {generationFailed
+              ? "We couldn’t generate this draft."
+              : generationComplete
+                ? "Your draft is ready."
+                : "Hold on—we’re generating your draft."}
+          </h2>
+          <p
+            id="generation-progress-description"
+            className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground"
           >
-            {displayedTechnicalLogs.map((log, index) => {
-              const activeLog =
-                isWorking && index === displayedTechnicalLogs.length - 1;
-              const state = activeLog
-                ? "run"
-                : log.level === "success"
-                  ? "done"
-                  : log.level;
+            {generationFailed
+              ? "The steps completed before the interruption are listed below. Start again when you’re ready."
+              : generationComplete
+                ? "Opening the editor so you can review every generated item."
+                : "The editor will open automatically when the draft is ready. It’s safe to leave this page while generation continues."}
+          </p>
 
-              return (
-                <li
-                  key={`${index}:${log.at ?? "pending"}:${log.message}`}
-                  aria-current={activeLog ? "step" : undefined}
-                  className="grid grid-cols-[5.25rem_3.5rem_minmax(0,1fr)] gap-2 py-2.5 font-mono text-[11px] leading-5 sm:gap-3 sm:text-xs"
+          {errorMessage ? (
+            <div
+              role={generationFailed ? "alert" : "status"}
+              aria-live={generationFailed ? undefined : "polite"}
+              className="mt-6 flex items-start gap-3 border-l-2 border-border pl-4 text-sm leading-6"
+            >
+              <CircleAlert
+                className="mt-1 size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="font-medium">
+                  {generationFailed
+                    ? "Generation failed"
+                    : "We can’t check the latest status"}
+                </p>
+                <p className="mt-1 text-muted-foreground">{errorMessage}</p>
+                <Link
+                  href="/admin/new"
+                  className={buttonVariants({
+                    variant: "outline",
+                    size: "sm",
+                    className: "mt-4",
+                  })}
                 >
-                  {log.at ? (
-                    <time
-                      dateTime={log.at}
-                      className="text-muted-foreground tabular-nums"
-                    >
-                      {formatLogTime(log.at)}
-                    </time>
-                  ) : (
-                    <span className="text-muted-foreground tabular-nums">
-                      {formatLogTime(null)}
+                  Back to new release
+                </Link>
+              </div>
+            </div>
+          ) : null}
+
+          <div className={`${styles.logViewport} mt-7`}>
+            <ol
+              ref={logListRef}
+              aria-label="Generation progress"
+              tabIndex={0}
+              className={styles.logList}
+            >
+              {displayedTechnicalLogs.map((log, index) => {
+                const focusedLog =
+                  index === displayedTechnicalLogs.length - 1;
+                const activeLog = isWorking && focusedLog;
+                const state = activeLog
+                  ? "working"
+                  : log.level === "error"
+                    ? "stopped"
+                    : "done";
+
+                return (
+                  <li
+                    key={`${index}:${log.at ?? "pending"}:${log.message}`}
+                    data-log-focus={focusedLog ? "true" : undefined}
+                    aria-current={activeLog ? "step" : undefined}
+                    className={`${styles.logRow} grid grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-3 py-3 text-xs leading-5`}
+                  >
+                    <span className="flex size-5 items-center justify-center">
+                      {activeLog ? (
+                        <LoaderCircle
+                          className="size-4 text-foreground motion-safe:animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : state === "stopped" ? (
+                        <CircleAlert
+                          className="size-4 text-destructive"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <CircleCheck
+                          className="size-4 text-emerald-600 dark:text-emerald-400"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="sr-only">
+                        {activeLog
+                          ? "In progress:"
+                          : state === "stopped"
+                            ? "Stopped:"
+                            : "Completed:"}
+                      </span>
                     </span>
-                  )}
-                  <span
-                    className={
-                      state === "error"
-                        ? "text-destructive uppercase"
-                        : activeLog || state === "done"
-                          ? "text-foreground uppercase"
-                          : "text-muted-foreground uppercase"
-                    }
-                  >
-                    {state}
-                  </span>
-                  <span
-                    className={
-                      activeLog || state === "error"
-                        ? "break-words text-foreground"
-                        : "break-words text-muted-foreground"
-                    }
-                  >
-                    {log.message}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
+                    <span
+                      className={
+                        focusedLog || state === "stopped"
+                          ? "break-words text-sm text-foreground"
+                          : "break-words text-sm text-muted-foreground"
+                      }
+                    >
+                      {log.message}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
         </div>
       </div>
     </section>

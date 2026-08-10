@@ -53,6 +53,7 @@ const MAX_GENERATION_FILES = 300;
 const MAX_PERSISTED_SOURCES = 1_000;
 const SOURCE_INSERT_BATCH_SIZE = 200;
 const GENERATION_HEARTBEAT_INTERVAL_MS = 30_000;
+const MAX_GENERATION_FAILURE_DETAIL_LENGTH = 300;
 
 const generationFailureMessages: Record<string, string> = {
   github_unavailable:
@@ -134,6 +135,7 @@ type GenerationFailure = {
   code: string;
   message: string;
   repositoryId?: string;
+  technicalDetail?: string;
 };
 
 type PendingReleaseSource = Omit<
@@ -366,6 +368,13 @@ function generationLogValue(value: string) {
   return JSON.stringify(value);
 }
 
+function generationFailureDetail(value: string) {
+  return value
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_GENERATION_FAILURE_DETAIL_LENGTH);
+}
+
 function shortGenerationSha(sha: string) {
   return sha.slice(0, 8);
 }
@@ -429,6 +438,7 @@ function describeGenerationFailure(
       message:
         generationFailureMessages[code] ??
         generationFailureMessages.generation_failed,
+      technicalDetail: generationFailureDetail(error.message),
     };
   }
 
@@ -1207,7 +1217,7 @@ export async function generateReleaseAction(formData: FormData) {
       ).length;
       progress = appendReleaseGenerationTechnicalLog(progress, {
         level: "success",
-        message: `model.completed model=${generationLogValue(draft.generation.model)} items=${draft.items.length} decisions=${draft.sourceDecisions.length} tokens=${draft.generation.totalTokens ?? "unavailable"}`,
+        message: `model.completed model=${generationLogValue(draft.generation.model)} items=${draft.items.length} decisions=${draft.sourceDecisions.length} attempts=${draft.generation.attempts} tokens=${draft.generation.totalTokens ?? "unavailable"}`,
       });
       progress = appendReleaseGenerationTechnicalLog(progress, {
         level: "success",
@@ -1342,6 +1352,8 @@ export async function generateReleaseAction(formData: FormData) {
             generationContext: {
               generationProgress: completedProgress,
               responseId: draft.generation.responseId,
+              responseIds: draft.generation.responseIds,
+              attempts: draft.generation.attempts,
               usage: {
                 inputTokens: draft.generation.inputTokens,
                 outputTokens: draft.generation.outputTokens,
@@ -1521,14 +1533,26 @@ export async function generateReleaseAction(formData: FormData) {
         : undefined;
       const failedProgress = failReleaseGenerationProgress(progress, {
         ...failure,
-        technicalMessage: `generation.failed code=${failure.code}${failedRepository ? ` repo=${generationRepositoryName(failedRepository)}` : ""}`,
+        technicalMessage: `generation.failed code=${failure.code}${failedRepository ? ` repo=${generationRepositoryName(failedRepository)}` : ""}${failure.technicalDetail ? ` detail=${generationLogValue(failure.technicalDetail)}` : ""}`,
       });
+      const generationFailureContext =
+        error instanceof ReleaseGenerationError
+          ? {
+              attempts: error.attemptCount,
+              responseIds: error.responseIds,
+              validationError:
+                failure.technicalDetail ?? generationFailureDetail(error.message),
+            }
+          : {};
 
       await db
         .update(releases)
         .set({
           status: "generation_failed",
-          generationContext: { generationProgress: failedProgress },
+          generationContext: {
+            generationProgress: failedProgress,
+            ...generationFailureContext,
+          },
           updatedAt: new Date(failedProgress.updatedAt),
         })
         .where(

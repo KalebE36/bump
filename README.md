@@ -65,6 +65,7 @@ Open `.env` and set these values:
 ADMIN_PASSWORD=choose-a-local-admin-password
 SESSION_SECRET=paste-the-output-of-openssl-rand-base64-32
 NEXT_PUBLIC_APP_URL=http://localhost:3000
+MCP_API_KEY=paste-the-output-of-openssl-rand-hex-32
 
 GITHUB_APP_ID=123456
 GITHUB_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----"
@@ -76,6 +77,12 @@ Generate the session secret with:
 
 ```bash
 openssl rand -base64 32
+```
+
+Generate the separate MCP API key with:
+
+```bash
+openssl rand -hex 32
 ```
 
 Keep the GitHub private key on one quoted line with each original line break
@@ -153,15 +160,77 @@ Branding changes are stored in PostgreSQL and appear without rebuilding the app.
 Published releases are also available as JSON at `/api/releases` and RSS at
 `/feed.xml`; `/api/health` checks both the app and its database connection.
 
+### Agent access over MCP
+
+Bump ships an authenticated [Model Context Protocol](https://modelcontextprotocol.io/)
+server in the Next.js application. Once `MCP_API_KEY` contains at least 32 bytes,
+MCP clients can connect to the Streamable HTTP endpoint at:
+
+```text
+http://localhost:3000/api/mcp
+```
+
+Use the Docker port instead (`http://localhost:3001/api/mcp`) when running the
+full Compose profile. Send the key on every request as
+`Authorization: Bearer <MCP_API_KEY>`. A typical remote-MCP client entry looks
+like this; use your client's secret or environment-variable support instead of
+committing the key:
+
+```json
+{
+  "mcpServers": {
+    "bump": {
+      "type": "http",
+      "url": "http://localhost:3000/api/mcp",
+      "headers": {
+        "Authorization": "Bearer replace-with-your-mcp-api-key"
+      }
+    }
+  }
+}
+```
+
+The server exposes these operations for the default product:
+
+- `list_changelogs` and `get_changelog` read drafts, generation state, source
+  evidence, and published releases.
+- `create_changelog` creates a manual draft that remains editable in the admin
+  UI.
+- `update_changelog` saves a draft or published release. It uses the returned
+  `updatedAt` timestamp to prevent an agent from overwriting a newer UI edit;
+  supplying `items` replaces the complete ordered item list.
+- `publish_changelog` makes a reviewed draft public. It requires explicit
+  confirmation and preserves GitHub verification and repository-cursor checks
+  for generated drafts.
+- `delete_changelog` permanently removes a reviewed target after explicit
+  confirmation. As in the UI, deleting a published release does not rewind
+  repository cursors.
+
+The endpoint stays disabled with HTTP 503 when `MCP_API_KEY` is missing or too
+short. Browser-based MCP clients must also send an `Origin` matching
+`NEXT_PUBLIC_APP_URL`; add other trusted origins as a comma-separated
+`MCP_ALLOWED_ORIGINS` value. Non-browser MCP clients normally omit `Origin`.
+The request hostname must also match `NEXT_PUBLIC_APP_URL`; if a reverse proxy
+uses a different internal hostname, add it to the comma-separated
+`MCP_ALLOWED_HOSTS` setting. Keep the MCP key separate from `ADMIN_PASSWORD`,
+rotate it like any other administrator credential, and make sure a reverse
+proxy preserves streaming responses and does not cache `/api/mcp`.
+
 Useful development commands:
 
 ```bash
 pnpm lint          # Lint the application
+pnpm test          # Run unit and database integration tests
 pnpm build         # Verify a production build
 pnpm db:generate   # Generate a migration after editing db/schema.ts
 pnpm db:migrate    # Apply committed migrations
 pnpm db:studio     # Inspect and edit local data in Drizzle Studio
 ```
+
+The test suite fails closed unless `TEST_DATABASE_URL` points to an already
+migrated, disposable PostgreSQL database. Never point it at production. For
+example, migrate that database with
+`DATABASE_URL="$TEST_DATABASE_URL" pnpm db:migrate`, then run `pnpm test`.
 
 Use migrations for setup: they create the schema and seed the required default
 product. `db:push` only synchronizes table definitions and does not run that data

@@ -36,6 +36,12 @@ spec:
       containers:
         - name: migrate
           image: ghcr.io/kalebe36/bump-tools:current
+          # Bypass `pnpm db:migrate`. pnpm 11.20's runDepsStatusCheck writes a
+          # temp file in the working directory, which is /app -- owned by root
+          # in this image and read-only to uid 1001. drizzle-kit is already in
+          # node_modules; running the binary directly skips pnpm entirely.
+          workingDir: /app
+          command: ["node_modules/.bin/drizzle-kit", "migrate"]
           env:
             # Corepack mkdirs ~/.cache/node/corepack at runtime. The tools
             # stage has no USER directive, so uid 1001 has no passwd entry and

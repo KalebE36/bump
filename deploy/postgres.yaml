@@ -1,0 +1,123 @@
+# The database for Bump. Deployment rather than StatefulSet: the PVC below is
+# a plain claim so Argo owns it and the Prune=false,Delete=false annotation
+# actually applies -- a volumeClaimTemplate's PVC is created by the
+# StatefulSet controller, out of Argo's reach. Nothing here needs stable
+# network identity or ordered startup.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bump-postgres-data
+  namespace: bump
+  annotations:
+    # Every changelog entry lives here and nowhere else. No commit deletes it.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bump-postgres
+  namespace: bump
+  labels:
+    app: bump-postgres
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  # Recreate, not RollingUpdate. The PVC is ReadWriteOnce, so a rolling update
+  # would schedule a second pod that can never mount the volume; the rollout
+  # hangs until it times out with the old pod still serving, which looks like
+  # nothing happened.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bump-postgres
+  template:
+    metadata:
+      labels:
+        app: bump-postgres
+    spec:
+      # The postgres image runs as uid 999. Without fsGroup the kubelet leaves
+      # the fresh local-path directory owned by root and initdb fails with
+      # "could not create directory ... Permission denied".
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: bump
+            - name: POSTGRES_USER
+              value: bump
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bump-secrets
+                  key: POSTGRES_PASSWORD
+          volumeMounts:
+            # /var/lib/postgresql, NOT /var/lib/postgresql/data. postgres:18
+            # moved the default PGDATA to /var/lib/postgresql/<major>/docker
+            # and declares the parent as its volume. Mounting the old path
+            # gives a working-looking pod whose data is not on the PVC, and
+            # every restart comes back empty. compose.yaml:19 mounts the same
+            # path. PGDATA is deliberately not set; the image's default is
+            # already inside this mount.
+            - name: data
+              mountPath: /var/lib/postgresql
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "128Mi"
+            limits:
+              memory: "512Mi"
+          # pg_isready over the unix socket, so a wrong password cannot make a
+          # healthy server look dead.
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "bump", "-d", "bump"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "bump", "-d", "bump"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: bump-postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bump-postgres
+  namespace: bump
+spec:
+  selector:
+    app: bump-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

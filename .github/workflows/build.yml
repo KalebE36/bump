@@ -1,0 +1,161 @@
+# Build both images from a push to main, then bump the tags Argo deploys.
+#
+# The whole deploy is: push to main. Argo tracks the `deploy` branch, not main.
+# CI rebuilds that branch from the built commit with the tags applied on top,
+# so the tag bump never lands on main and there is nothing to pull afterwards.
+#
+# Two images, not one. The `runner` stage is Next standalone output with no
+# node_modules and no drizzle-kit, so it cannot run migrations; the `tools`
+# stage carries full source and is what the PreSync Job runs.
+#
+# `deploy/**` is deliberately NOT in paths-ignore: the deploy branch is derived
+# from main, so a manifest-only edit still has to be propagated or Argo would
+# never see it. Nothing loops -- the bot only ever writes `deploy`, and this
+# workflow only triggers on main.
+
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  REGISTRY: ghcr.io/kalebe36
+
+jobs:
+  # Computed once and shared, so the images job and the bump job can never
+  # disagree about what was built.
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+  images:
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      # Do not cancel the sibling on failure: knowing whether both broke or
+      # only one is the first thing you want from a red run.
+      fail-fast: false
+      matrix:
+        include:
+          - image: bump
+            target: runner
+          - image: bump-tools
+            target: tools
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The build args matter only for the runner target, where they are
+      # consumed before `pnpm build`. They are harmless on the tools target,
+      # which never runs a build. Passing both from one step keeps the matrix
+      # from needing a conditional.
+      #
+      # The cluster node is amd64, same as the runner, so no emulated
+      # cross-build is needed.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          push: true
+          build-args: |
+            NEXT_PUBLIC_APP_URL=https://bump.kezlt.org
+            NEXT_PUBLIC_GITHUB_APP_ID=${{ vars.NEXT_PUBLIC_GITHUB_APP_ID }}
+            NEXT_PUBLIC_GITHUB_APP_SLUG=${{ vars.NEXT_PUBLIC_GITHUB_APP_SLUG }}
+          tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ needs.meta.outputs.tag }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  bump:
+    needs: [meta, images]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The exact commit that was built, so the deploy branch always
+          # describes a tree whose images actually exist in the registry.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Point the manifest at the new tags
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # sed rather than `kustomize edit`: it avoids downloading a binary
+          # into the deploy path, and this file's shape is ours and stable.
+          sed -i "s|^\( *newTag: \).*|\1\"${TAG}\"|" deploy/kustomization.yaml
+
+          # Verify rather than trust: a silently-unmatched sed would publish
+          # images and then deploy the previous ones, which is the worst
+          # possible failure because everything reports green.
+          count=$(grep -c "newTag: \"${TAG}\"" deploy/kustomization.yaml)
+          if [ "$count" -ne 2 ]; then
+            echo "expected 2 newTag lines set to ${TAG}, found ${count}" >&2
+            cat deploy/kustomization.yaml >&2
+            exit 1
+          fi
+          echo "deploy tags -> ${TAG}"
+
+      - name: Rebuild the deploy branch
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # The deploy branch is derived, never authored: reset it to the built
+          # commit and put the tags on top. Force-pushing is safe precisely
+          # because nothing else writes this branch -- and it means a run can
+          # never fail on a non-fast-forward after the images are already
+          # published, which would leave the registry ahead of the cluster.
+          git checkout -B deploy
+
+          if git diff --quiet -- deploy/kustomization.yaml; then
+            echo "tags unchanged; publishing the branch as-is"
+          else
+            git add deploy/kustomization.yaml
+            git commit -m "deploy: bump images to ${TAG}"
+          fi
+
+          git push --force origin deploy
+          echo "deploy branch now at $(git rev-parse --short HEAD)"
+
+      - name: Summary
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          {
+            echo "### Deployed tag \`${TAG}\`"
+            echo
+            echo "Pushed to the \`deploy\` branch — main is untouched, so there is"
+            echo "nothing to pull. Argo picks it up within ~3 min; to force it now:"
+            echo
+            echo '```'
+            echo "make bump-refresh"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

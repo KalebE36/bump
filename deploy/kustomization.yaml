@@ -16,6 +16,6 @@ resources:
 # carries a real tag, because the bump job runs after the images job.
 images:
   - name: ghcr.io/kalebe36/bump
-    newTag: "sha-0000000"
+    newTag: "sha-0c5b155"
   - name: ghcr.io/kalebe36/bump-tools
-    newTag: "sha-0000000"
+    newTag: "sha-0c5b155"

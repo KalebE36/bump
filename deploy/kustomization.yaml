@@ -9,6 +9,7 @@ resources:
   - migrate-job.yaml
   - app.yaml
   - ingress.yaml
+  - cronjob-backup.yaml
 
 # CI rewrites both newTag values with sed and asserts it changed exactly two
 # lines. The placeholder below is never deployed: the deploy branch always

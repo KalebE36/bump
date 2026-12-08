@@ -1,0 +1,67 @@
+# Drizzle migrations, as an Argo PreSync hook.
+#
+# PreSync means the schema lands before the new pods roll, and a failed
+# migration aborts the sync instead of leaving half-migrated pods serving.
+#
+# This runs the `tools` image, not the app image: the runner stage is Next
+# standalone output with no node_modules and no drizzle-kit, so `pnpm
+# db:migrate` does not exist there. The tools stage's CMD is already
+# ["pnpm", "db:migrate"], so no command override is needed.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bump-migrate
+  namespace: bump
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    # Delete the previous Job just before creating the next one. Jobs are
+    # immutable, so without this the second sync fails on an unchangeable
+    # field -- and BeforeHookCreation rather than HookSucceeded keeps the
+    # failed Job and its logs around when a migration breaks, which is the
+    # only moment you want them.
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: bump-migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: bump
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+      containers:
+        - name: migrate
+          image: ghcr.io/kalebe36/bump-tools:current
+          env:
+            # Corepack mkdirs ~/.cache/node/corepack at runtime. The tools
+            # stage has no USER directive, so uid 1001 has no passwd entry and
+            # HOME defaults to "/" which is read-only. /tmp is world-writable
+            # (1777) in the slim base, so point corepack there.
+            - name: HOME
+              value: /tmp
+            # POSTGRES_PASSWORD must be its own entry, not merely present via
+            # envFrom: Kubernetes only expands $(VAR) against variables
+            # declared in this same `env` list. Pulled from envFrom it would
+            # expand to the literal string "$(POSTGRES_PASSWORD)" and the
+            # connection would fail authentication with a baffling message.
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bump-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql://bump:$(POSTGRES_PASSWORD)@bump-postgres:5432/bump
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "128Mi"
+            limits:
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

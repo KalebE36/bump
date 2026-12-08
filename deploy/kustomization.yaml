@@ -4,7 +4,9 @@ namespace: bump
 
 resources:
   - namespace.yaml
+  - serviceaccount.yaml
   - postgres.yaml
+  - migrate-job.yaml
 
 # CI rewrites both newTag values with sed and asserts it changed exactly two
 # lines. The placeholder below is never deployed: the deploy branch always

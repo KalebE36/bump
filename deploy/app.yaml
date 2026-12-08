@@ -1,0 +1,132 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bump
+  namespace: bump
+  labels:
+    app: bump
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: bump
+  template:
+    metadata:
+      labels:
+        app: bump
+    spec:
+      serviceAccountName: bump
+      # The Dockerfile's runner stage creates uid/gid 1001 (nextjs:nodejs) and
+      # ends with USER nextjs, so this only asserts what the image already does.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+      containers:
+        - name: bump
+          image: ghcr.io/kalebe36/bump:current
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            # Same reason as the migration Job: $(VAR) expands only against
+            # this list, never against envFrom.
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bump-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql://bump:$(POSTGRES_PASSWORD)@bump-postgres:5432/bump
+
+            # Set at runtime as well as at build time. If Next 16.3.0 still
+            # inlines NEXT_PUBLIC_* the build args already covered it and
+            # these are redundant; if it reads them at runtime these are the
+            # ones that count. Correct either way, and the pair must agree --
+            # a mismatch would send OAuth redirects to one host and render
+            # links to another.
+            - name: NEXT_PUBLIC_APP_URL
+              value: https://bump.kezlt.org
+            - name: NEXT_PUBLIC_GITHUB_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: bump-secrets
+                  key: GITHUB_APP_ID
+            - name: NEXT_PUBLIC_GITHUB_APP_SLUG
+              value: bump-kezlt
+
+            # Without this the MCP server rejects requests whose Host header
+            # is bump.kezlt.org as a DNS-rebinding attempt.
+            - name: MCP_ALLOWED_HOSTS
+              value: bump.kezlt.org
+            - name: OPENAI_MODEL
+              value: gpt-5.6-terra
+          # Supplies ADMIN_PASSWORD, SESSION_SECRET, MCP_API_KEY,
+          # GITHUB_PRIVATE_KEY and OPENAI_API_KEY. POSTGRES_PASSWORD and
+          # GITHUB_APP_ID also arrive here, but the explicit `env` entries
+          # above take precedence, which is what makes the $(VAR) expansion
+          # work.
+          envFrom:
+            - secretRef:
+                name: bump-secrets
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: next-cache
+              mountPath: /app/.next/cache
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              memory: "768Mi"
+          # Next takes a while to listen. A startupProbe gives it up to 90s
+          # without also making the liveness probe slow to notice a real hang
+          # once it is up.
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 18
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        # readOnlyRootFilesystem is on, so the two paths Next actually writes
+        # need to be writable somewhere. Both are scratch: losing them on
+        # restart costs one cold render, not data.
+        - name: tmp
+          emptyDir: {}
+        - name: next-cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bump
+  namespace: bump
+spec:
+  selector:
+    app: bump
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
